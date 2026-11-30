@@ -11,6 +11,7 @@
     "test": "tsx --test lib/engines/__tests__/fairness.test.ts"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^0.511.0",
     "motion": "^12.23.12",
     "next": "^16.4.6",

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Home,
   Scale,
@@ -11,7 +11,7 @@ import {
   Moon,
   ShieldCheck,
   Sparkles,
-  FileSearch,
+  Globe2,
 } from "lucide-react";
 import {
   AdjustedWinnerInput,
@@ -41,10 +41,20 @@ import {
   parseHashDescriptor,
   SharedStateEnvelope,
 } from "@/lib/crypto/accord";
+import {
+  createMultiplayerRoom,
+  EquinoxRoomRecord,
+  fetchMultiplayerRoom,
+  fetchRegistryFeed,
+  submitRoomSeal,
+  subscribeToRoom,
+} from "@/lib/supabase/client";
 import { EquinoxOrrery } from "./EquinoxOrrery";
 import { PrivacyBanner } from "./PrivacyBanner";
 import { AccordModal } from "./AccordModal";
 import { DecryptHashModal, ShareLinkModal } from "./ShareLinkModal";
+import { LiveRoomModal } from "./LiveRoomModal";
+import { LiveRoomBar } from "./LiveRoomBar";
 import { RentHarmonyView } from "./engines/RentHarmonyView";
 import { AdjustedWinnerView } from "./engines/AdjustedWinnerView";
 import { KnasterEstateView } from "./engines/KnasterEstateView";
@@ -113,13 +123,29 @@ export function EquinoxApp() {
   const [sealedMap, setSealedMap] = useState<Record<number, string>>({});
   const [allRevealed, setAllRevealed] = useState(false);
 
+  // Supabase Multiplayer Room & Global Registry state
+  const [liveRoom, setLiveRoom] = useState<EquinoxRoomRecord | null>(null);
+  const [liveRoomModalOpen, setLiveRoomModalOpen] = useState(false);
+  const [registryCount, setRegistryCount] = useState<number | null>(null);
+
   // Modals
   const [shareOpen, setShareOpen] = useState(false);
   const [accordOpen, setAccordOpen] = useState(false);
+  const [accordInitialTab, setAccordInitialTab] = useState<
+    "certificate" | "verify" | "registry"
+  >("certificate");
+  const [accordLookupCode, setAccordLookupCode] = useState<string | undefined>(
+    undefined
+  );
   const [certificate, setCertificate] = useState<AccordCertificate | null>(null);
   const [decryptOpen, setDecryptOpen] = useState(false);
   const [decryptError, setDecryptError] = useState<string | null>(null);
-  const [hashToast, setHashToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 4800);
+  }, []);
 
   // Compute exact solutions live
   const rentResult = useMemo(() => solveRentHarmony(rentData), [rentData]);
@@ -136,31 +162,196 @@ export function EquinoxApp() {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const applyEnvelope = (env: SharedStateEnvelope) => {
-    if (!env || env.v !== 1) return;
-    setActiveEngine(env.engine);
-    if (env.engine === "rent") setRentData(env.state as RentHarmonyInput);
-    if (env.engine === "assets") setAssetsData(env.state as AdjustedWinnerInput);
-    if (env.engine === "inheritance") setKnasterData(env.state as KnasterInput);
-    if (env.engine === "chores") setChoreData(env.state as ChoreBalanceInput);
-    if (env.engine === "consensus")
-      setConsensusData(env.state as QuadraticConsensusInput);
-    if (env.blindMode) {
-      setBlindMode(true);
-      const nextSealed: Record<number, string> = {};
-      for (const idx of env.sealedIndices || []) {
-        nextSealed[idx] = "commit-link-sealed";
-      }
-      setSealedMap(nextSealed);
-      setAllRevealed(false);
-    }
-    setHashToast("Loaded zero-server EQUINOX accord from URL fragment.");
-    setTimeout(() => setHashToast(null), 4500);
-  };
+  // Fetch initial Supabase Registry count
+  const refreshRegistryCount = useCallback(() => {
+    fetchRegistryFeed(1)
+      .then(({ totalCount }) => setRegistryCount(totalCount))
+      .catch(() => {});
+  }, []);
 
-  // Detect #accord=... hash links on load
+  useEffect(() => {
+    refreshRegistryCount();
+  }, [refreshRegistryCount]);
+
+  // Hydrate engine state from a Supabase room record
+  const hydrateFromRoom = useCallback((room: EquinoxRoomRecord) => {
+    setLiveRoom(room);
+    setActiveEngine(room.engine);
+    setBlindMode(true);
+
+    const nextSealed: Record<number, string> = {};
+    for (const [k, entry] of Object.entries(room.submissions || {})) {
+      nextSealed[Number(k)] = entry.commitment;
+    }
+    setSealedMap(nextSealed);
+
+    const isResolved = room.status === "resolved";
+    setAllRevealed(isResolved);
+
+    // Apply base config + merge revealed submissions once resolved
+    if (room.engine === "rent") {
+      const base = room.config as RentHarmonyInput;
+      if (isResolved) {
+        const valuations = base.people.map((_, i) => {
+          const sub = room.submissions?.[String(i)];
+          return sub?.values?.length === base.rooms.length
+            ? sub.values
+            : base.valuations[i];
+        });
+        setRentData({ ...base, valuations });
+      } else {
+        setRentData((prev) =>
+          prev.people.join("|") === base.people.join("|") &&
+          prev.rooms.join("|") === base.rooms.join("|")
+            ? prev
+            : base
+        );
+      }
+    } else if (room.engine === "assets") {
+      const base = room.config as AdjustedWinnerInput;
+      if (isResolved) {
+        const subA = room.submissions?.["0"]?.values;
+        const subB = room.submissions?.["1"]?.values;
+        const items = base.items.map((it, idx) => ({
+          ...it,
+          a: subA?.[idx] ?? it.a,
+          b: subB?.[idx] ?? it.b,
+        }));
+        setAssetsData({ ...base, items });
+      } else {
+        setAssetsData((prev) =>
+          prev.partyA === base.partyA &&
+          prev.partyB === base.partyB &&
+          prev.items.length === base.items.length
+            ? prev
+            : base
+        );
+      }
+    } else if (room.engine === "inheritance") {
+      const base = room.config as KnasterInput;
+      if (isResolved) {
+        const bids = base.people.map((_, i) => {
+          const sub = room.submissions?.[String(i)];
+          return sub?.values?.length === base.items.length
+            ? sub.values
+            : base.bids[i];
+        });
+        setKnasterData({ ...base, bids });
+      } else {
+        setKnasterData((prev) =>
+          prev.people.join("|") === base.people.join("|") &&
+          prev.items.join("|") === base.items.join("|")
+            ? prev
+            : base
+        );
+      }
+    } else if (room.engine === "chores") {
+      const base = room.config as ChoreBalanceInput;
+      if (isResolved) {
+        const dread = base.people.map((_, i) => {
+          const sub = room.submissions?.[String(i)];
+          return sub?.values?.length === base.chores.length
+            ? sub.values
+            : base.dread[i];
+        });
+        setChoreData({ ...base, dread });
+      } else {
+        setChoreData((prev) =>
+          prev.people.join("|") === base.people.join("|") &&
+          prev.chores.length === base.chores.length
+            ? prev
+            : base
+        );
+      }
+    } else if (room.engine === "consensus") {
+      const base = room.config as QuadraticConsensusInput;
+      if (isResolved) {
+        const votes = base.voters.map((_, i) => {
+          const sub = room.submissions?.[String(i)];
+          return sub?.values?.length === base.proposals.length
+            ? sub.values
+            : base.votes[i];
+        });
+        setConsensusData({ ...base, votes });
+      } else {
+        setConsensusData((prev) =>
+          prev.voters.join("|") === base.voters.join("|") &&
+          prev.proposals.length === base.proposals.length
+            ? prev
+            : base
+        );
+      }
+    }
+  }, []);
+
+  // Subscribe to Supabase Realtime whenever a live room is active
+  useEffect(() => {
+    if (!liveRoom?.code) return;
+    const unsubscribe = subscribeToRoom(liveRoom.code, (updated) => {
+      hydrateFromRoom(updated);
+      if (updated.status === "resolved") {
+        showToast(
+          `Room ${updated.code} resolved! All sealed valuations unlocked simultaneously.`
+        );
+      }
+    });
+    return unsubscribe;
+  }, [liveRoom?.code, hydrateFromRoom, showToast]);
+
+  const applyEnvelope = useCallback(
+    (env: SharedStateEnvelope) => {
+      if (!env || env.v !== 1) return;
+      setLiveRoom(null);
+      setActiveEngine(env.engine);
+      if (env.engine === "rent") setRentData(env.state as RentHarmonyInput);
+      if (env.engine === "assets") setAssetsData(env.state as AdjustedWinnerInput);
+      if (env.engine === "inheritance") setKnasterData(env.state as KnasterInput);
+      if (env.engine === "chores") setChoreData(env.state as ChoreBalanceInput);
+      if (env.engine === "consensus")
+        setConsensusData(env.state as QuadraticConsensusInput);
+      if (env.blindMode) {
+        setBlindMode(true);
+        const nextSealed: Record<number, string> = {};
+        for (const idx of env.sealedIndices || []) {
+          nextSealed[idx] = "commit-link-sealed";
+        }
+        setSealedMap(nextSealed);
+        setAllRevealed(false);
+      }
+      showToast("Loaded zero-server EQUINOX accord from URL fragment.");
+    },
+    [showToast]
+  );
+
+  // Detect URL hash (#accord=...) OR query params (?room=EQX-... / ?accord=ACC-...) on load
   useEffect(() => {
     if (typeof window === "undefined") return;
+
+    const params = new URLSearchParams(window.location.search);
+    const roomCode = params.get("room");
+    const accordCode = params.get("accord");
+
+    if (roomCode) {
+      fetchMultiplayerRoom(roomCode)
+        .then((rm) => {
+          if (rm) {
+            hydrateFromRoom(rm);
+            showToast(`Joined Supabase Realtime Room ${rm.code}.`);
+          } else {
+            showToast(`Room "${roomCode}" not found.`);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (accordCode) {
+      setAccordLookupCode(accordCode);
+      setAccordInitialTab("registry");
+      setAccordOpen(true);
+      return;
+    }
+
     const desc = parseHashDescriptor(window.location.hash);
     if (desc.mode === "plain") {
       decodeStateFromHash(window.location.hash)
@@ -169,7 +360,7 @@ export function EquinoxApp() {
     } else if (desc.mode === "enc") {
       setDecryptOpen(true);
     }
-  }, []);
+  }, [applyEnvelope, hydrateFromRoom, showToast]);
 
   const handleDecryptHash = async (passphrase: string) => {
     try {
@@ -185,12 +376,16 @@ export function EquinoxApp() {
   };
 
   const handleSwitchEngine = (next: EngineId) => {
+    if (liveRoom) {
+      setLiveRoom(null);
+    }
     setActiveEngine(next);
     setSealedMap({});
     setAllRevealed(false);
   };
 
   const handleToggleBlindMode = () => {
+    if (liveRoom) return;
     setBlindMode((prev) => {
       setSealedMap({});
       setAllRevealed(false);
@@ -198,41 +393,124 @@ export function EquinoxApp() {
     });
   };
 
-  const totalParticipants = useMemo(() => {
+  const currentParticipants = useMemo(() => {
     switch (activeEngine) {
       case "rent":
-        return rentData.people.length;
+        return rentData.people;
       case "assets":
-        return 2;
+        return [assetsData.partyA, assetsData.partyB];
       case "inheritance":
-        return knasterData.people.length;
+        return knasterData.people;
       case "chores":
-        return choreData.people.length;
+        return choreData.people;
       case "consensus":
-        return consensusData.voters.length;
+        return consensusData.voters;
     }
-  }, [activeEngine, rentData, knasterData, choreData, consensusData]);
+  }, [activeEngine, rentData, assetsData, knasterData, choreData, consensusData]);
+
+  const currentEngineLabel =
+    ENGINES.find((e) => e.id === activeEngine)?.label || "EQUINOX";
+
+  const handleCreateLiveRoom = async (title: string) => {
+    // Strip actual numbers to neutral starting template so nobody inherits someone else's secret numbers
+    let config: unknown;
+    if (activeEngine === "rent") {
+      const avg = Math.round(rentData.totalRent / Math.max(1, rentData.rooms.length));
+      config = {
+        ...rentData,
+        valuations: rentData.people.map(() =>
+          rentData.rooms.map(() => avg)
+        ),
+      };
+    } else if (activeEngine === "assets") {
+      const eq = Math.round(100 / Math.max(1, assetsData.items.length));
+      config = {
+        ...assetsData,
+        items: assetsData.items.map((it) => ({ ...it, a: eq, b: eq })),
+      };
+    } else if (activeEngine === "inheritance") {
+      config = {
+        ...knasterData,
+        bids: knasterData.people.map(() => knasterData.items.map(() => 0)),
+      };
+    } else if (activeEngine === "chores") {
+      config = {
+        ...choreData,
+        dread: choreData.people.map(() => choreData.chores.map(() => 10)),
+      };
+    } else {
+      config = {
+        ...consensusData,
+        votes: consensusData.voters.map(() =>
+          consensusData.proposals.map(() => 0)
+        ),
+      };
+    }
+
+    const created = await createMultiplayerRoom({
+      engine: activeEngine,
+      title,
+      config,
+      participantCount: currentParticipants.length,
+    });
+    hydrateFromRoom(created);
+    showToast(
+      `Live Supabase Room ${created.code} created! Share the invite link with everyone.`
+    );
+  };
+
+  const handleJoinLiveRoom = async (code: string) => {
+    const found = await fetchMultiplayerRoom(code);
+    if (!found) {
+      throw new Error(`No live room found with code "${code}".`);
+    }
+    hydrateFromRoom(found);
+    showToast(`Connected to Live Room ${found.code}.`);
+  };
 
   const handleSealPerson = async (idx: number) => {
     let name = `Participant ${idx + 1}`;
-    let values: unknown = null;
+    let values: number[] = [];
     if (activeEngine === "rent") {
       name = rentData.people[idx] || name;
-      values = rentData.valuations[idx];
+      values = rentData.valuations[idx] || [];
     } else if (activeEngine === "assets") {
       name = idx === 0 ? assetsData.partyA : assetsData.partyB;
       values = assetsData.items.map((it) => (idx === 0 ? it.a : it.b));
     } else if (activeEngine === "inheritance") {
       name = knasterData.people[idx] || name;
-      values = knasterData.bids[idx];
+      values = knasterData.bids[idx] || [];
     } else if (activeEngine === "chores") {
       name = choreData.people[idx] || name;
-      values = choreData.dread[idx];
+      values = choreData.dread[idx] || [];
     } else if (activeEngine === "consensus") {
       name = consensusData.voters[idx] || name;
-      values = consensusData.votes[idx];
+      values = consensusData.votes[idx] || [];
     }
     const { commitment } = await commitPrivateValuation(name, values);
+
+    if (liveRoom) {
+      try {
+        const updated = await submitRoomSeal({
+          code: liveRoom.code,
+          participantIdx: idx,
+          values,
+          commitment,
+        });
+        hydrateFromRoom(updated);
+        showToast(
+          updated.status === "resolved"
+            ? `Final seal received! Room ${updated.code} is now resolved.`
+            : `${name}'s sealed valuation synced to Supabase Room ${updated.code}.`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Failed to submit seal to Supabase."
+        );
+      }
+      return;
+    }
+
     setSealedMap((prev) => ({ ...prev, [idx]: commitment }));
   };
 
@@ -344,6 +622,14 @@ export function EquinoxApp() {
       payload,
     });
     setCertificate(cert);
+    setAccordLookupCode(undefined);
+    setAccordInitialTab("certificate");
+    setAccordOpen(true);
+  };
+
+  const handleOpenRegistry = () => {
+    setAccordLookupCode(undefined);
+    setAccordInitialTab("registry");
     setAccordOpen(true);
   };
 
@@ -389,7 +675,7 @@ export function EquinoxApp() {
                 className="text-[11px] hidden sm:block"
                 style={{ color: "var(--text-muted)" }}
               >
-                Zero-server mathematical justice · Runs 100% locally in your browser
+                Local math + Supabase Realtime rooms &amp; immutable SHA-256 Registry
               </p>
             </div>
           </div>
@@ -397,15 +683,26 @@ export function EquinoxApp() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleMintAccord}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer hover:opacity-90"
+              onClick={handleOpenRegistry}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer hover:opacity-90"
               style={{
                 borderColor: "var(--border-strong)",
                 backgroundColor: "var(--surface)",
               }}
             >
-              <FileSearch className="w-3.5 h-3.5" style={{ color: "var(--emerald)" }} />
-              Verify Accord
+              <Globe2 className="w-3.5 h-3.5" style={{ color: "var(--emerald)" }} />
+              <span className="hidden sm:inline">Registry</span>
+              {registryCount !== null && (
+                <span
+                  className="font-mono-num text-[11px] px-1.5 py-0.2 rounded"
+                  style={{
+                    backgroundColor: "var(--emerald-soft)",
+                    color: "var(--emerald)",
+                  }}
+                >
+                  {registryCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -431,7 +728,7 @@ export function EquinoxApp() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-9 space-y-6">
-        {hashToast && (
+        {toast && (
           <div
             className="rounded-xl border px-4 py-2.5 text-xs flex items-center gap-2 no-print"
             style={{
@@ -441,7 +738,7 @@ export function EquinoxApp() {
             }}
           >
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>{hashToast}</span>
+            <span>{toast}</span>
           </div>
         )}
 
@@ -453,7 +750,7 @@ export function EquinoxApp() {
               style={{ color: "var(--accent)" }}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              Provably Envy-Free · Zero Accounts · Zero Cloud Tracking
+              Provably Envy-Free · Realtime Multiplayer · Immutable Proofs
             </div>
             <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-semibold leading-[1.12]">
               End unfairness in human agreements —{" "}
@@ -464,9 +761,10 @@ export function EquinoxApp() {
               style={{ color: "var(--text-muted)" }}
             >
               Split rent, startup equity, inheritances, household chores, or
-              community budgets with peer-reviewed mechanism design. Every
-              participant finishes strictly ahead of a naive equal split — with
-              zero envy and a cryptographically verifiable SHA-256 Accord.
+              community budgets with peer-reviewed mechanism design. Negotiate
+              locally or across devices in a live{" "}
+              <strong style={{ color: "var(--text)" }}>Supabase Realtime</strong>{" "}
+              sealed room, then anchor a tamper-evident SHA-256 Accord forever.
             </p>
           </div>
         </section>
@@ -489,16 +787,12 @@ export function EquinoxApp() {
                   backgroundColor: active
                     ? "var(--surface-elevated)"
                     : "var(--surface)",
-                  borderColor: active
-                    ? "var(--accent)"
-                    : "var(--border)",
+                  borderColor: active ? "var(--accent)" : "var(--border)",
                   boxShadow: active ? "0 0 0 1px var(--accent)" : "none",
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Icon
-                    className="w-4 h-4 shrink-0"
-                  />
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span
                     className="text-[10px] font-mono-num px-1.5 py-0.5 rounded"
                     style={{
@@ -528,14 +822,37 @@ export function EquinoxApp() {
           })}
         </nav>
 
-        {/* Privacy, Blind Curtain, Encrypted Share & Mint Accord Bar */}
+        {/* Live Supabase Multiplayer Room Banner (when connected) */}
+        {liveRoom && (
+          <LiveRoomBar
+            room={liveRoom}
+            participantNames={currentParticipants}
+            onRefresh={async () => {
+              const latest = await fetchMultiplayerRoom(liveRoom.code);
+              if (latest) hydrateFromRoom(latest);
+            }}
+            onLeave={() => {
+              setLiveRoom(null);
+              setBlindMode(false);
+              setSealedMap({});
+              setAllRevealed(false);
+              if (typeof window !== "undefined" && window.location.search) {
+                window.history.replaceState({}, "", window.location.pathname);
+              }
+            }}
+          />
+        )}
+
+        {/* Privacy, Blind Curtain, Live Room, Encrypted Share & Mint Accord Bar */}
         <PrivacyBanner
           blindMode={blindMode}
           onToggleBlindMode={handleToggleBlindMode}
           sealedCount={Object.keys(sealedMap).length}
-          totalParticipants={totalParticipants}
+          totalParticipants={currentParticipants.length}
           allRevealed={allRevealed}
           onUnsealAll={() => setAllRevealed(true)}
+          onOpenLiveRoom={() => setLiveRoomModalOpen(true)}
+          hasLiveRoom={Boolean(liveRoom)}
           onOpenShare={() => setShareOpen(true)}
           onOpenAccord={handleMintAccord}
         />
@@ -619,14 +936,17 @@ export function EquinoxApp() {
               EQUINOX Protocol
             </div>
             <p className="leading-relaxed" style={{ color: "var(--text-muted)" }}>
-              Built as a permanent public utility for humanity. Every algorithm
-              runs deterministically inside your device&apos;s CPU with zero
-              servers, zero cookies, and zero tracking.
+              Built as a permanent public utility for humanity. Every theorem
+              computes deterministically in your browser, with optional Supabase
+              Realtime rooms &amp; an append-only public Accord Registry.
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-semibold uppercase tracking-wider text-[11px]" style={{ color: "var(--accent)" }}>
+            <div
+              className="font-semibold uppercase tracking-wider text-[11px]"
+              style={{ color: "var(--accent)" }}
+            >
               Peer-Reviewed Theorems Inside
             </div>
             <ul className="space-y-1" style={{ color: "var(--text-muted)" }}>
@@ -638,20 +958,31 @@ export function EquinoxApp() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-semibold uppercase tracking-wider text-[11px]" style={{ color: "var(--emerald)" }}>
-              Cryptographic Privacy Guarantees
+            <div
+              className="font-semibold uppercase tracking-wider text-[11px]"
+              style={{ color: "var(--emerald)" }}
+            >
+              Privacy &amp; Supabase Architecture
             </div>
             <ul className="space-y-1" style={{ color: "var(--text-muted)" }}>
-              <li>• Blind Curtain: Web Crypto SHA-256 commitment hashes</li>
-              <li>• Encrypted Links: PBKDF2-SHA256 + AES-256-GCM in URL #hash</li>
-              <li>• Accord Receipts: Canonical JSON + SHA-256 tamper detection</li>
-              <li>• Open-source static deployment via GitHub Pages</li>
+              <li>• Live Sealed Rooms: Supabase Realtime + atomic RPC</li>
+              <li>• Immutable Registry: append-only PostgreSQL RLS ledger</li>
+              <li>• Encrypted Links: PBKDF2-SHA256 + AES-256-GCM in #hash</li>
+              <li>• Accord Receipts: Canonical JSON + SHA-256 tamper proof</li>
             </ul>
           </div>
         </div>
       </footer>
 
       {/* Modals */}
+      <LiveRoomModal
+        open={liveRoomModalOpen}
+        onClose={() => setLiveRoomModalOpen(false)}
+        engineLabel={currentEngineLabel}
+        participantNames={currentParticipants}
+        onCreateRoom={handleCreateLiveRoom}
+        onJoinRoom={handleJoinLiveRoom}
+      />
       <ShareLinkModal
         open={shareOpen}
         onClose={() => setShareOpen(false)}
@@ -659,8 +990,11 @@ export function EquinoxApp() {
       />
       <AccordModal
         open={accordOpen}
+        initialTab={accordInitialTab}
+        initialLookupCode={accordLookupCode}
         onClose={() => setAccordOpen(false)}
         certificate={certificate}
+        onPublished={refreshRegistryCount}
       />
       <DecryptHashModal
         open={decryptOpen}
