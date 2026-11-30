@@ -30,13 +30,15 @@ Humans negotiate rent, startup equity, inheritances, household chores, and group
 
 ---
 
-## Zero-Server Cryptographic Privacy Protocol
+## Privacy Protocol + Supabase Realtime Multiplayer & Registry
 
-Everything executes 100% locally via the browser's native **Web Crypto API** (`crypto.subtle`):
+All mathematics and cryptography execute 100% locally via the native **Web Crypto API** (`crypto.subtle`), enhanced with **Supabase** cloud capabilities:
 
-- **Blind Curtain (Pass-the-Device Sealing):** Each participant locks their private valuations behind a real **SHA-256 commitment digest** before handing the device to the next person. Nothing reveals until all parties commit.
-- **Encrypted Zero-Server Share Links (`#accord=enc...`):** Encrypt an entire scenario directly into the URL fragment using **PBKDF2-SHA256 (60,000 iterations) + AES-256-GCM**. Because URL `#fragments` are never transmitted to HTTP servers, zero bytes ever touch a backend.
-- **Tamper-Evident Accord Certificates:** Mint a printable/downloadable Accord Receipt stamped with a canonical **SHA-256 fingerprint** (`eqx-sha256:...`), plus a built-in **Verify Proof JSON** tool to independently detect even a single-digit modification.
+- **Live Multiplayer Sealed Rooms (`equinox_rooms` + Supabase Realtime):** Host a room (`EQX-XXXX`) and invite participants on separate phones or laptops via `?room=EQX-XXXX`. Each person submits their sealed SHA-256 valuation through an atomic PostgreSQL RPC (`equinox_submit_seal`); the room stays blind and reveals simultaneously across every device the instant the last participant seals.
+- **Immutable Public Accord Registry (`equinox_accords`):** Anchor minted SHA-256 Accord Certificates permanently in an append-only RLS-protected Supabase ledger (`ACC-XXXXXX`) so anyone can look up and cryptographically verify agreements via `?accord=ACC-XXXXXX` or full `eqx-sha256:...` digest.
+- **Blind Curtain (Offline Pass-the-Device):** Lock each person's valuations locally behind a SHA-256 commitment digest before handing over the device.
+- **Encrypted Zero-Server Share Links (`#accord=enc...`):** Encrypt an entire scenario directly into the URL fragment using **PBKDF2-SHA256 (60,000 iterations) + AES-256-GCM**.
+- **Tamper-Evident Accord Certificates:** Mint a printable/PDF-ready certificate and JSON proof stamped with a canonical **SHA-256 fingerprint** (`eqx-sha256:...`), plus a built-in **Verify JSON** tool to detect even a single altered digit.
 
 ---
 
