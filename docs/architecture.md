@@ -6,7 +6,7 @@
 2. Links are references only. Files are signature-checked and SHA-256 hashed locally; TRACE does not upload, parse, OCR or authenticate their content.
 3. The investigator adds source references manually or explicitly opts into the optional published fact-check search. Sources are attached to a claim as supporting, contradicting or contextual references. Retrieved reviews and user-submitted sources remain unverified.
 4. The user writes explanations and limitations and may leave assessments unverified, insufficient or not assessed. Factual conclusions require an explanation and citations in the UI and intended database RPC.
-5. The user exports a JSON snapshot or print view. With a separately configured TRACE Supabase project, the user can save privately or deliberately publish a public/unlisted version. The original submission is excluded from the public snapshot; source URL disclosure is opt-in.
+5. The user exports a JSON snapshot or print view. With TRACE's configured Supabase endpoint, the user can save privately or deliberately publish a public/unlisted version. The current endpoint is the explicitly owner-approved shared `appmint` project, not a dedicated TRACE database. The original submission is excluded from the public snapshot; source URL disclosure is opt-in.
 
 ## Application structure
 
@@ -14,7 +14,7 @@
 - `components/trace/`: landing page, investigation workflow, auth, workspace, public reports, feedback and moderation UI.
 - `lib/trace/`: claim extraction, input validation, local draft parsing, report snapshot creation and Supabase clients.
 - `lib/server/rate-limit.ts`: in-process best-effort throttling for optional API routes; not production distributed rate limiting.
-- `supabase/migrations/`: draft TRACE-only schema and RPCs. CI executes it twice in an isolated PGlite/PostgreSQL-compatible fixture with a minimal Supabase `auth` shim; it has not been applied to Supabase.
+- `supabase/migrations/`: TRACE schema and RPCs, applied to the user-selected shared `appmint` Supabase project. The project also serves other apps and shares its Auth users; see the deployment checklist. CI executes migrations in isolated PGlite with a minimal Supabase `auth` shim, which is not a live RLS integration test.
 
 ## Data flow and visibility
 
@@ -23,4 +23,4 @@
 - Shared report pages use an exact-token RPC; the public index should return only public reports. Unlisted pages are intended to be `noindex`. Private reports have no share token.
 - Feedback and suggested corrections enter a pending queue and are not added to reports automatically. Moderators see and resolve queue items through role-checked RPCs.
 
-The PGlite fixture covers selected save/version, public-token, sample owner-isolation and moderation RPC behavior; it is not a full Supabase emulator. Cloud flows remain unverified end to end until a dedicated TRACE database is configured, the migration is reviewed and applied to a disposable Supabase project, and integration tests pass.
+The PGlite fixture covers selected save/version, public-token, sample owner-isolation, moderation and function-ACL behavior; it is not a full Supabase emulator. Live catalog checks confirmed TRACE RLS is enabled and the private RPCs are not executable by `anon`, while only the shared-report reads remain anon-executable. Cloud Auth, cross-account RLS isolation and report workflows remain unverified end to end.

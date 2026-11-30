@@ -1,0 +1,40 @@
+-- Supabase applies explicit default EXECUTE grants to anon/authenticated roles.
+-- Revoke the unintended anonymous RPC surface and keep only shared-report reads public.
+revoke all on function public.is_safe_public_https_url(text) from anon, public;
+revoke all on function public.touch_updated_at() from anon, authenticated, public;
+revoke all on function public.user_has_role(uuid, text) from anon, public;
+revoke all on function public.is_investigation_owner(uuid) from anon, public;
+revoke all on function public.is_report_owner(uuid) from anon, public;
+revoke all on function public.is_shareable_token(uuid) from anon, public;
+revoke all on function public.is_report_share_token_pair(uuid, uuid) from anon, public;
+revoke all on function public.current_user_is_staff() from anon, public;
+revoke all on function public.current_user_is_admin() from anon, public;
+revoke all on function public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text) from anon, public;
+revoke all on function public.get_shared_report(uuid) from anon, public;
+revoke all on function public.list_public_reports(integer) from anon, public;
+revoke all on function public.get_admin_dashboard_metrics() from anon, public;
+revoke all on function public.get_moderation_queue(integer) from anon, public;
+revoke all on function public.get_community_submission_queue(integer) from anon, public;
+revoke all on function public.resolve_moderation_report(uuid, text, text) from anon, public;
+revoke all on function public.resolve_community_submission(uuid, text, text) from anon, public;
+revoke all on function public.delete_my_account() from anon, public;
+revoke all on function public.delete_investigation(uuid) from anon, public;
+revoke all on function public.create_trace_profile_after_signup() from anon, authenticated, public;
+
+grant execute on function public.is_safe_public_https_url(text) to authenticated;
+grant execute on function public.get_shared_report(uuid) to anon, authenticated;
+grant execute on function public.list_public_reports(integer) to anon, authenticated;
+grant execute on function public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text) to authenticated;
+grant execute on function public.get_admin_dashboard_metrics() to authenticated;
+grant execute on function public.get_moderation_queue(integer) to authenticated;
+grant execute on function public.get_community_submission_queue(integer) to authenticated;
+grant execute on function public.resolve_moderation_report(uuid, text, text) to authenticated;
+grant execute on function public.resolve_community_submission(uuid, text, text) to authenticated;
+grant execute on function public.delete_my_account() to authenticated;
+grant execute on function public.delete_investigation(uuid) to authenticated;
+grant execute on function public.current_user_is_staff() to authenticated;
+grant execute on function public.current_user_is_admin() to authenticated;
+grant execute on function public.is_investigation_owner(uuid) to authenticated;
+grant execute on function public.is_report_owner(uuid) to authenticated;
+grant execute on function public.is_report_share_token_pair(uuid, uuid) to authenticated;
+grant execute on function public.is_shareable_token(uuid) to authenticated;
