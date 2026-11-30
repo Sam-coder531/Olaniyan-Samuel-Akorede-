@@ -62,6 +62,8 @@ h4 { font-size: 1.12rem; }
 p { color: var(--ink-muted); }
 
 .site-frame { min-height: 100vh; overflow: clip; }
+.static-edition-notice { padding: 8px 18px; border-bottom: 1px solid #dbcba9; background: #f2eadc; color: #695633; font-size: 11px; line-height: 1.55; text-align: center; }
+.static-edition-notice strong { margin-right: 4px; color: #4f422d; }
 #main-content { min-height: 58vh; }
 .skip-link { position: fixed; z-index: 1000; top: 10px; left: 12px; padding: 10px 14px; transform: translateY(-150%); background: var(--ink-strong); color: white; border-radius: 5px; }
 .skip-link:focus { transform: translateY(0); }
