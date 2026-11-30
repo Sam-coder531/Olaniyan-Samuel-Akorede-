@@ -1,0 +1,15 @@
+import type { Metadata } from "next";
+import { InfoPage } from "@/components/trace/InfoPage";
+
+export const metadata: Metadata = { title: "Terms of service", description: "Draft terms for responsible use of the TRACE evidence and context platform." };
+
+export default function TermsPage() {
+  return <InfoPage kicker="Terms · draft for review" title={<>Use evidence<br /><em>responsibly.</em></>} lede="This draft explains the intended use of TRACE. It is not a legal agreement and requires review by qualified counsel before a public launch." sections={[
+    { id: "service", title: "The service", paragraphs: ["TRACE is an evidence-organisation and reporting workspace. It is designed to help users frame claims, preserve source references, record uncertainty and share reports. It does not guarantee that any content, source, assessment or conclusion is accurate or complete." ] },
+    { id: "responsible-use", title: "Responsible use", bullets: ["Use TRACE only for lawful, authorised research and public-interest review.", "Do not use the platform to harass, stalk, dox, threaten, impersonate or target a person.", "Do not upload or share information you do not have rights or permission to use.", "Do not present an unverified user assessment as an official TRACE finding.", "Do not use the platform to conduct unauthorised security scanning or access restricted systems."] },
+    { id: "user-content", title: "User content and sharing", paragraphs: ["You remain responsible for material you submit, source suggestions, explanations and reports. Private reports must not be published without an intentional privacy change. Public or unlisted sharing may make report content available to other people and search engines. Review the report carefully, including citations and personal information, before publishing." ] },
+    { id: "sources", title: "Third-party sources and integrations", paragraphs: ["External sources belong to their publishers. A citation does not imply endorsement or verification by TRACE. Optional integrations may process the text you choose to send; their actual providers and terms must be disclosed in a configured deployment." ] },
+    { id: "limitations", title: "Availability and limitations", paragraphs: ["The current build is in development. Cloud authentication, storage, moderation and integrations depend on configuration and have not been fully deployed or independently audited. Do not rely on TRACE for legal, medical, financial or other professional advice, emergency decisions, or determinations of a person's character or guilt." ] },
+    { id: "changes", title: "Corrections and changes", paragraphs: ["Report errors through the configured correction or moderation process when available. Material report changes should be recorded in version history. These terms may change as the product evolves; a production version must show the applicable effective date and required notices." ] },
+  ]} closing={<>Draft last updated: 30 November 2026. Before production launch, add governing law, dispute resolution, liability, data-processing terms and a verified contact channel with counsel's review.</>} />;
+}

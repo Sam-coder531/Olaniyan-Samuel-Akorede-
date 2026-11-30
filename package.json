@@ -1,14 +1,14 @@
 {
-  "name": "equinox-fairness-engine",
-  "version": "1.0.0",
+  "name": "trace-evidence-platform",
+  "version": "0.1.0",
   "private": true,
-  "description": "EQUINOX — The Universal Zero-Server Mathematical Fairness Engine",
+  "description": "TRACE — Understand what you're seeing. Follow the evidence.",
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test lib/engines/__tests__/fairness.test.ts"
+    "test": "tsx --test lib/trace/__tests__/*.test.ts lib/engines/__tests__/fairness.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -19,6 +19,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@tailwindcss/postcss": "^4.1.8",
     "@types/node": "^22.10.2",
     "@types/react": "^19.1.8",
