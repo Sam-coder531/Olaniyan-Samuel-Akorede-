@@ -72,6 +72,7 @@ test("TRACE migration executes in an isolated PostgreSQL-compatible fixture and 
     await database.exec(`
       create role anon;
       create role authenticated;
+      alter default privileges in schema public grant execute on functions to anon, authenticated;
       create schema auth;
       create table auth.users (
         id uuid primary key,
@@ -83,9 +84,40 @@ test("TRACE migration executes in an isolated PostgreSQL-compatible fixture and 
     `);
 
     const migration = await readFile(resolve(process.cwd(), "supabase/migrations/202611300001_trace_core.sql"), "utf8");
+    const urlValidatorFix = await readFile(resolve(process.cwd(), "supabase/migrations/202611300002_trace_url_validator_fix.sql"), "utf8");
+    const functionAclHardening = await readFile(resolve(process.cwd(), "supabase/migrations/202611300003_trace_function_acl_hardening.sql"), "utf8");
     await database.exec(migration);
-    // A second run checks that named policies, triggers and grants can be recreated safely.
+    await database.exec(urlValidatorFix);
+    await database.exec(functionAclHardening);
+    // Re-running all migrations checks policy, trigger, grant and validator idempotency.
     await database.exec(migration);
+    await database.exec(urlValidatorFix);
+    await database.exec(functionAclHardening);
+
+    const functionPrivileges = await database.query<{
+      anonCanSave: boolean;
+      anonCanModerate: boolean;
+      anonCanReadShared: boolean;
+      authenticatedCanSave: boolean;
+      anonCanCallSignupTrigger: boolean;
+      authenticatedCanCallSignupTrigger: boolean;
+    }>(`
+      select
+        has_function_privilege('anon', 'public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text)', 'execute') as "anonCanSave",
+        has_function_privilege('anon', 'public.get_moderation_queue(integer)', 'execute') as "anonCanModerate",
+        has_function_privilege('anon', 'public.get_shared_report(uuid)', 'execute') as "anonCanReadShared",
+        has_function_privilege('authenticated', 'public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text)', 'execute') as "authenticatedCanSave",
+        has_function_privilege('anon', 'public.create_trace_profile_after_signup()', 'execute') as "anonCanCallSignupTrigger",
+        has_function_privilege('authenticated', 'public.create_trace_profile_after_signup()', 'execute') as "authenticatedCanCallSignupTrigger"
+    `);
+    assert.deepEqual(functionPrivileges.rows[0], {
+      anonCanSave: false,
+      anonCanModerate: false,
+      anonCanReadShared: true,
+      authenticatedCanSave: true,
+      anonCanCallSignupTrigger: false,
+      authenticatedCanCallSignupTrigger: false,
+    });
 
     const urlChecks = await database.query<{ url: string; accepted: boolean }>(`
       select url, public.is_safe_public_https_url(url) as accepted
