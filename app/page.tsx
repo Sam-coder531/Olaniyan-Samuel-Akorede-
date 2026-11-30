@@ -1,9 +1,5 @@
-import Film from "@/components/Film";
+import { EquinoxApp } from "@/components/EquinoxApp";
 
-export default function Page() {
-  return (
-    <main>
-      <Film />
-    </main>
-  );
+export default function HomePage() {
+  return <EquinoxApp />;
 }
