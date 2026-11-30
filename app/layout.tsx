@@ -1,36 +1,20 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://airpods-pro-film.vercel.app"),
-  title: "AirPods Pro — Silence, engineered.",
+  title: "EQUINOX — The Universal Mathematical Fairness Engine",
   description:
-    "An interactive product film. Scroll to take AirPods apart, silence the world, and put it back together again.",
-  openGraph: {
-    title: "AirPods Pro — Silence, engineered.",
-    description:
-      "Scroll to take AirPods apart, silence the world, and put it back together again.",
-    images: ["/assets/airpods/hero-case-open.webp"],
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "AirPods Pro — Silence, engineered.",
-    images: ["/assets/airpods/hero-case-open.webp"],
-  },
-};
-
-export const viewport: Viewport = {
-  themeColor: "#050506",
-  colorScheme: "dark",
+    "Zero-server mathematical justice for human agreements. Envy-free rent division, Brams-Taylor asset splitting, Knaster estate buyouts, chore harmony, and quadratic consensus — cryptographically sealed in your browser.",
 };
 
 export default function RootLayout({
   children,
-}: Readonly<{ children: React.ReactNode }>) {
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <body className="min-h-screen antialiased">{children}</body>
     </html>
   );
 }
