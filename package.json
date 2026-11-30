@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",
+    "build:pages": "node scripts/build-github-pages.mjs",
     "start": "next start -H 0.0.0.0 -p 3000",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test lib/trace/__tests__/*.test.ts lib/engines/__tests__/fairness.test.ts"
