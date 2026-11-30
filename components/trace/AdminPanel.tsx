@@ -52,6 +52,7 @@ export function AdminPanel({ mode }: { mode: "admin" | "moderation" }) {
   const [busyId, setBusyId] = useState("");
 
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_TRACE_STATIC_PAGES === "true") return;
     fetch("/api/health", { cache: "no-store" }).then((response) => response.json()).then(setHealth).catch(() => setHealth(null));
   }, []);
 
