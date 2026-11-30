@@ -160,6 +160,7 @@ export function InvestigationWorkspace() {
       if (requestedId) setCloudDraftId(requestedId);
     }
     setClientReady(true);
+    if (process.env.NEXT_PUBLIC_TRACE_STATIC_PAGES === "true") return;
     fetch("/api/health", { cache: "no-store" })
       .then((response) => response.json())
       .then((health) => {

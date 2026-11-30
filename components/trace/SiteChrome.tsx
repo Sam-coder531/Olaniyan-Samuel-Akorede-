@@ -6,6 +6,8 @@ import { useState } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 import { useAuth } from "@/components/trace/AuthProvider";
 
+const isStaticPagesBuild = process.env.NEXT_PUBLIC_TRACE_STATIC_PAGES === "true";
+
 const mainLinks = [
   { label: "Investigate", href: "/investigate" },
   { label: "Explore reports", href: "/explore" },
@@ -48,6 +50,11 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   return (
     <div className="site-frame">
       <a className="skip-link" href="#main-content">Skip to content</a>
+      {isStaticPagesBuild && (
+        <aside className="static-edition-notice" aria-label="GitHub Pages static edition limitations">
+          <strong>GitHub Pages static edition.</strong> Drafts stay in this browser. This build has no account/cloud database configuration; dynamic shared reports, AI suggestions, fact-check search, and admin APIs need server-backed services.
+        </aside>
+      )}
       <header className="site-header">
         <div className="site-header-inner">
           <TraceLogo />
