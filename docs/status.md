@@ -1,6 +1,6 @@
 # TRACE implementation status
 
-**State:** shared Supabase backend and Vercel environment are configured; full production deployment is pending. **Verified public TRACE URL:** none.
+**State:** shared Supabase backend is configured and the full Vercel production build is READY with an assigned alias. **Verified unauthenticated public TRACE URL:** none (Vercel protection remains enabled).
 
 ## Verified in this repository
 
@@ -12,13 +12,13 @@
 
 ## Not done / not verified
 
-- No successful production deployment of the full app; Vercel's latest retry was blocked by GitHub API rate limiting. No production URL or alias is verified.
+- Vercel production deployment `dpl_7xsum5vy3fLUgGoDXqtquJEZXPMo` built commit `41c6f94516f0ac3cb111604972c69d0863534340`, reports READY, and has alias `https://trace-evidence-platform.vercel.app/`. The project reports `ssoProtection: all_except_custom_domains` and the deployment `public: false`, so public unauthenticated access has not been verified and may be gated by Vercel login.
 - No live test users or end-to-end verification of cloud authentication/report persistence, public/unlisted sharing, correction/moderation workflows or account deletion.
-- Shared `appmint` Auth redirects still point to the prior Arena default URL; update site URL and redirect allowlist once a production domain is verified.
+- The shared `appmint` Auth `site_url` is now the TRACE Vercel alias and its redirect allowlist includes the alias. This is a global setting in a project shared by other apps.
 - No AI or Google API keys configured; no provider request verified.
 - No cloud storage bucket configured; no upload, OCR, malware scan, provenance/C2PA verification or arbitrary URL fetching.
 - No distributed rate limit, audit/monitoring service, independent security audit or legal review.
-- No production domain selection, trademark check or verified full-app deployment URL.
+- No custom domain or trademark clearance; the active URL is Vercel's generated project alias, whose anonymous accessibility is still unverified.
 
 ## Existing products and external resources
 

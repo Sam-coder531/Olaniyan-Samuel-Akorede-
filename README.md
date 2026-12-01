@@ -8,7 +8,7 @@ TRACE is a digital evidence and context workspace for examining claims, organisi
 
 ## Delivery status
 
-TRACE is a full server-rendered Next.js application in this repository. GitHub Pages currently serves a **static-only edition** at [sam-coder531.github.io/Olaniyan-Samuel-Akorede-](https://sam-coder531.github.io/Olaniyan-Samuel-Akorede-/); it does not run API routes or dynamic shared reports. A full Vercel deployment has not completed yet (the Git-source request is being rate-limited). The owner explicitly authorized applying the TRACE schema to the existing shared `appmint` Supabase project; that project also serves other products and shares its Auth users. This is not a dedicated or production-reviewed TRACE backend. CI exercises selected migration behavior in an isolated in-memory PGlite fixture; that is not a live Supabase integration test.
+TRACE is a full server-rendered Next.js application. Its production build is deployed on Vercel at [trace-evidence-platform.vercel.app](https://trace-evidence-platform.vercel.app/) (deployment `dpl_7xsum5vy3fLUgGoDXqtquJEZXPMo`, source commit `41c6f94516f0ac3cb111604972c69d0863534340`). Vercel reports the production build READY with the alias assigned; its build includes dynamic API routes and `/r/[token]`. However, the project has Deployment Protection set to `all_except_custom_domains` and the deployment is marked `public: false`, so unauthenticated public access is not verified and may require Vercel login. GitHub Pages also serves a **static-only edition** at [sam-coder531.github.io/Olaniyan-Samuel-Akorede-](https://sam-coder531.github.io/Olaniyan-Samuel-Akorede-/); it cannot run API routes or dynamic shared reports. The owner explicitly authorized applying TRACE to the existing shared `appmint` Supabase project, which serves other products and shares Auth users; it is not dedicated or independently production-reviewed.
 
 | Area | Current behavior | Status |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ Presence in the environment is not an end-to-end health check. `/api/health` rep
 
 Migrations `202611300001_trace_core`, `trace_url_validator_fix` and `trace_function_acl_hardening` are applied to the owner-selected shared `appmint` project after explicit approval. Live checks confirm the expected TRACE tables, enabled RLS, the shared project's existing signup trigger, and a TRACE profile trigger. We also checked that anonymous clients cannot execute the private save/moderation functions; only shared-report reads remain anonymously executable. Public HTTPS URL validation was checked against representative accepted and rejected cases.
 
-This project contains other products, shares `auth.users`, and is not a dedicated TRACE backend. The signup trigger creates a TRACE profile for future signups across this shared auth project. No backup, independent security audit, live cross-account RLS exercise, or end-to-end account/report workflow test was performed. CI runs selected behavior in an isolated PGlite fixture; it does not emulate every Supabase behavior or prove production isolation. Do not apply these migrations to another shared or production project without a separate review, backup and explicit authorization.
+This project contains other products, shares `auth.users`, and is not a dedicated TRACE backend. The signup trigger creates a TRACE profile for future signups across this shared auth project. Supabase Auth's global `site_url` is now the TRACE Vercel alias, and the TRACE redirect was added to the allowlist while preserving the other existing entries; because Auth is shared, changing its default site URL may affect other apps that rely on the shared default. No backup, independent security audit, live cross-account RLS exercise, or end-to-end account/report workflow test was performed. CI runs selected behavior in an isolated PGlite fixture; it does not emulate every Supabase behavior or prove production isolation. Do not apply these migrations to another shared or production project without a separate review, backup and explicit authorization.
 
 Before enabling public cloud workflows:
 
@@ -67,7 +67,7 @@ The migration was designed for an isolated TRACE project; applying it to shared 
 
 ## Deployment
 
-This is a server-rendered Next.js application. GitHub Pages hosts only its static edition; use a Next.js host such as Vercel for API routes and dynamic shared reports. The GitHub Pages workflow deploys only the static export, and `.github/workflows/trace-checks.yml` runs validation. The Vercel project exists, but its full deployment has not completed yet.
+The full server-rendered Next.js build is deployed on Vercel at [trace-evidence-platform.vercel.app](https://trace-evidence-platform.vercel.app/), with dynamic API routes and `/r/[token]` included in the successful build. Vercel reports the production deployment READY and its alias assigned. The project currently enables Deployment Protection for non-custom domains (`ssoProtection: all_except_custom_domains`; deployment `public: false`), so anonymous public access still needs confirmation or a protection/domain change. GitHub Pages hosts a separate static-only edition; it cannot run API routes or dynamic shared reports. The GitHub Pages workflow deploys that export, while `.github/workflows/trace-checks.yml` checks the full Next.js app.
 
 For a production deployment:
 
@@ -78,7 +78,7 @@ For a production deployment:
 5. Select a canonical URL only after domain and trademark checks. TRACE remains a provisional name; no trademark clearance or domain availability is claimed.
 6. Publish the final jurisdiction-specific privacy notice, terms, contact and retention settings before accepting public submissions.
 
-The shared `appmint` schema has been applied; the full Vercel deployment and end-to-end Supabase workflows remain unverified. See [deployment checklist](docs/deployment.md) and [security notes](docs/security.md).
+The full Vercel build is deployed, but anonymous access to its protected alias and end-to-end Supabase workflows have not been verified. GitHub Pages remains static-only. See [deployment checklist](docs/deployment.md) and [security notes](docs/security.md).
 
 ## Tests
 
