@@ -1,5 +1,7 @@
--- TRACE core schema, versioned and additive. Apply only to a dedicated TRACE Supabase project.
--- This file is intentionally not applied to any connected database by this repository build.
+-- TRACE core schema, versioned and additive; designed for an isolated TRACE project.
+-- For this deployment, the owner explicitly approved additive application to shared appmint.
+-- The signup trigger creates TRACE profiles for new auth.users in that shared project.
+-- Review the target schema, auth triggers, security and backup before applying elsewhere.
 
 -- gen_random_uuid() is provided by PostgreSQL 13+; no optional extension is required.
 create or replace function public.is_safe_public_https_url(p_url text)
@@ -28,8 +30,8 @@ begin
     return false; -- IP literals, including IPv6, are not accepted.
   end if;
   v_host := lower(trim(trailing '.' from v_authority));
-  if v_host = '' or v_host !~ '\.' then return false; end if;
-  if v_host ~ '^([0-9]{1,3}\.){3}[0-9]{1,3}$' or v_host ~ '^[0-9.]+$' then return false; end if;
+  if v_host = '' or position('.' in v_host) = 0 then return false; end if;
+  if v_host ~ '^([0-9]{1,3}[.]){3}[0-9]{1,3}$' or v_host ~ '^[0-9.]+$' then return false; end if;
   if v_host !~ '^[a-z0-9.-]+$' or v_host like '%..%' then return false; end if;
   if v_host = 'localhost' or v_host = 'localhost.localdomain' or v_host = 'metadata.google.internal'
      or v_host like '%.localhost' or v_host like '%.local' or v_host like '%.internal'
@@ -1111,6 +1113,30 @@ revoke all on function public.user_has_role(uuid, text) from public;
 revoke all on function public.is_safe_public_https_url(text) from public;
 revoke all on function public.touch_updated_at() from public;
 revoke all on function public.create_trace_profile_after_signup() from public;
+
+-- Supabase installs explicit default EXECUTE grants on functions for API roles. Removing
+-- the PUBLIC grant above alone does not remove its direct anon grants, so close those
+-- explicitly before exposing the small intended RPC surface below.
+revoke all on function public.is_safe_public_https_url(text) from anon, public;
+revoke all on function public.touch_updated_at() from anon, authenticated, public;
+revoke all on function public.user_has_role(uuid, text) from anon, public;
+revoke all on function public.is_investigation_owner(uuid) from anon, public;
+revoke all on function public.is_report_owner(uuid) from anon, public;
+revoke all on function public.is_shareable_token(uuid) from anon, public;
+revoke all on function public.is_report_share_token_pair(uuid, uuid) from anon, public;
+revoke all on function public.current_user_is_staff() from anon, public;
+revoke all on function public.current_user_is_admin() from anon, public;
+revoke all on function public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text) from anon, public;
+revoke all on function public.get_shared_report(uuid) from anon, public;
+revoke all on function public.list_public_reports(integer) from anon, public;
+revoke all on function public.get_admin_dashboard_metrics() from anon, public;
+revoke all on function public.get_moderation_queue(integer) from anon, public;
+revoke all on function public.get_community_submission_queue(integer) from anon, public;
+revoke all on function public.resolve_moderation_report(uuid, text, text) from anon, public;
+revoke all on function public.resolve_community_submission(uuid, text, text) from anon, public;
+revoke all on function public.delete_my_account() from anon, public;
+revoke all on function public.delete_investigation(uuid) from anon, public;
+revoke all on function public.create_trace_profile_after_signup() from anon, authenticated, public;
 
 grant execute on function public.is_safe_public_https_url(text) to authenticated;
 grant execute on function public.get_shared_report(uuid) to anon, authenticated;

@@ -1,24 +1,25 @@
 # TRACE implementation status
 
-**State:** development build; external setup pending. **Verified public TRACE URL:** none.
+**State:** shared Supabase backend and Vercel environment are configured; full production deployment is pending. **Verified public TRACE URL:** none.
 
 ## Verified in this repository
 
 - Next.js app router pages for investigation, methodology, privacy, terms, FAQ, about/founder, help/contact, auth, workspace, explore and shared reports.
 - Browser-local claim extraction, HTTPS validation, upload signature checking, local SHA-256, report snapshot generation and JSON/print output.
 - Consent-gated optional API route code for configured AI claim-splitting and published fact-check references; neither is configured by default.
-- Draft Supabase migration, owner-scoped RLS policies, report/version RPCs, moderation/admin RPCs and role checks are present. CI applies the migration twice in an isolated in-memory PGlite/PostgreSQL-compatible fixture with a minimal Supabase `auth` shim, then exercises selected URL, save/version, sample owner-isolation, public-report and moderation flows. It remains **unapplied to Supabase** and is not fully integration-tested against Supabase.
+- TRACE migrations `202611300001_trace_core`, `trace_url_validator_fix` and `trace_function_acl_hardening` are applied to the owner-selected shared Supabase project `appmint-556860` (`eporewwvgpfuzwmhpodv`). Schema inventory confirms all TRACE tables with RLS enabled, plus both the existing shared auth trigger and the TRACE profile trigger. The RPC ACL check confirmed `anon` cannot execute private save/moderation/helper functions; only exact-token and public-index report reads remain anon-executable. `is_safe_public_https_url` passed live SQL checks for public HTTPS, paths and port 443; HTTP, literal IPs, nonstandard ports and localhost were rejected. The schema is not dedicated to TRACE, shares `auth.users`, and has not received independent security review or full live RLS/Auth tests. CI also exercises selected migration behavior in an isolated PGlite fixture with a minimal `auth` shim.
 - Local verification passes: `npm run typecheck`, `npm test` (30 tests), and `npm run build`. CI is configured to run the same checks. PGlite covers selected migration/RPC paths; this does not cover live Supabase, browser end-to-end behavior or deployment.
 
 ## Not done / not verified
 
-- No dedicated TRACE Supabase project, live schema migration, test users or Supabase RLS integration tests.
-- No cloud authentication/report persistence, public/unlisted sharing, correction/moderation workflow or account deletion tested end to end.
+- No successful production deployment of the full app; Vercel's latest retry was blocked by GitHub API rate limiting. No production URL or alias is verified.
+- No live test users or end-to-end verification of cloud authentication/report persistence, public/unlisted sharing, correction/moderation workflows or account deletion.
+- Shared `appmint` Auth redirects still point to the prior Arena default URL; update site URL and redirect allowlist once a production domain is verified.
 - No AI or Google API keys configured; no provider request verified.
-- No file upload, OCR, cloud storage, malware scan, provenance/C2PA verification or arbitrary URL fetching.
+- No cloud storage bucket configured; no upload, OCR, malware scan, provenance/C2PA verification or arbitrary URL fetching.
 - No distributed rate limit, audit/monitoring service, independent security audit or legal review.
-- No production domain selection, trademark check, public deployment or deployment URL.
+- No production domain selection, trademark check or verified full-app deployment URL.
 
 ## Existing products and external resources
 
-The existing EQUINOX application code is still present in the repository. Connected shared Supabase projects and the existing Vercel project were inspected read-only earlier in the session; none was modified or selected for TRACE. The old GitHub Pages publishing workflow was replaced by validation-only CI because the TRACE app requires a Next.js server runtime.
+The existing EQUINOX application code is still present in the repository. TRACE uses the explicitly user-selected shared `appmint` Supabase backend and the existing Vercel project `trace-evidence-platform`; do not treat either as dedicated or production-audited. GitHub Pages serves only a static edition, while CI validates the full server build.
