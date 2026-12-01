@@ -53,15 +53,28 @@ export function WorkspacePanel({ view }: { view: "dashboard" | "history" | "save
       supabase.from("investigations").select("id,title,status,visibility,created_at,updated_at").order("updated_at", { ascending: false }).limit(50),
       supabase.from("saved_reports").select("id,title,share_token,created_at").order("created_at", { ascending: false }).limit(50),
       supabase.from("profiles").select("display_name,locale").eq("id", user.id).maybeSingle(),
-    ]).then(([investigationResult, savedResult, profileResult]) => {
+    ]).then(async ([investigationResult, savedResult, profileResult]) => {
       if (!alive) return;
       if (investigationResult.error) setError("Your investigation history could not be loaded. Check the TRACE migration and Row Level Security policies.");
       else setInvestigations((investigationResult.data ?? []) as InvestigationRow[]);
       if (savedResult.error) setError((current) => current || "Saved report records could not be loaded.");
       else setSavedReports((savedResult.data ?? []) as SavedReportRow[]);
-      if (!profileResult.error && profileResult.data) {
-        setDisplayName(profileResult.data.display_name ?? "");
-        setLocale(profileResult.data.locale ?? "en");
+      let profile = !profileResult.error ? profileResult.data : null;
+      if (!profileResult.error && !profile && supabase) {
+        const { data: ensuredProfile, error: ensureError } = await supabase.rpc("ensure_my_trace_profile");
+        if (!ensureError && ensuredProfile && typeof ensuredProfile === "object" && !Array.isArray(ensuredProfile)) {
+          const ensured = ensuredProfile as Record<string, unknown>;
+          profile = {
+            display_name: typeof ensured.display_name === "string" ? ensured.display_name : "",
+            locale: typeof ensured.locale === "string" ? ensured.locale : "en",
+          };
+        } else if (ensureError) {
+          setError((current) => current || "Profile settings could not be initialized. The TRACE shared-Auth safety migration may not be applied.");
+        }
+      }
+      if (profile) {
+        setDisplayName(profile.display_name ?? "");
+        setLocale(profile.locale ?? "en");
         setProfileReady(true);
       }
       setLoaded(true);
@@ -85,24 +98,6 @@ export function WorkspacePanel({ view }: { view: "dashboard" | "history" | "save
     setBusy(false);
     if (updateError) setError("Profile changes could not be saved.");
     else setNotice("Profile updated.");
-  }
-
-  async function deleteAccount() {
-    setError(""); setNotice("");
-    if (!supabase || !user) return;
-    const confirmed = window.confirm("Permanently delete your TRACE account and associated cloud investigations, saved reports and profile? This cannot be undone.");
-    if (!confirmed) return;
-    setBusy(true);
-    const { error: deleteError } = await supabase.rpc("delete_my_account");
-    if (deleteError) {
-      setBusy(false);
-      setError("Account deletion was not completed. Contact the TRACE operator after a secure contact channel is configured.");
-      return;
-    }
-    await supabase.auth.signOut();
-    setBusy(false);
-    setNotice("Account deletion request completed.");
-    window.location.assign("/");
   }
 
   function removeLocal(id: string) {
@@ -140,7 +135,7 @@ export function WorkspacePanel({ view }: { view: "dashboard" | "history" | "save
 
       {view === "profile" && <div className="profile-form"><div className="workspace-panel-heading"><div><h2>Profile details</h2><p>Only you can read and update these profile fields.</p></div><span className="heading-mark"><UserRound size={17} /></span></div>{user ? <><p className="form-hint">Signed in as {user.email}</p>{profileReady && <form onSubmit={saveProfile}><div className="form-field"><label htmlFor="display-name">Display name</label><input id="display-name" maxLength={80} value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Optional name" /></div><div className="form-field"><label htmlFor="locale">Preferred language tag</label><input id="locale" maxLength={20} value={locale} onChange={(event) => setLocale(event.target.value)} placeholder="en" /></div><button className="button button-dark" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Save profile</button></form>}</> : <div className="setup-notice"><strong>Account not signed in.</strong>Sign in to manage your profile. <Link href="/login">Sign in</Link></div>}</div>}
 
-      {view === "settings" && <div className="profile-form"><div className="workspace-panel-heading"><div><h2>Account and privacy</h2><p>Manage local drafts, account access and deletion.</p></div><span className="heading-mark"><ShieldCheck size={17} /></span></div><div className="data-panel" style={{ marginTop: 0 }}><div className="data-panel-head"><h2>Local drafts</h2></div><div className="data-row"><div className="data-row-main"><strong>Clear this browser&apos;s TRACE drafts</strong><small>Removes {localDrafts.length} locally stored investigation{localDrafts.length === 1 ? "" : "s"}. Does not delete cloud data.</small></div><button className="icon-button" type="button" aria-label="Clear all local drafts" onClick={() => { if (window.confirm("Clear all TRACE local drafts from this browser?")) { window.localStorage.removeItem("trace.local-investigations.v1"); setLocalDrafts([]); setNotice("Local drafts cleared from this browser."); } }}><Trash2 size={14} /></button></div></div><div className="data-panel"><div className="data-panel-head"><h2>Account deletion</h2></div><div className="data-row"><div className="data-row-main"><strong>Permanently delete your TRACE account</strong><small>Deletes cloud investigations and associated profile data if the database migration is installed.</small></div><button className="button button-outline button-small" type="button" disabled={!supabase || !user || busy} onClick={() => void deleteAccount()}>{busy ? <LoaderCircle className="spin" size={13} /> : <Trash2 size={13} />} Delete account</button></div></div>{user && <div className="setup-notice"><strong>Session controls</strong>Use the Workspace menu to sign out. Supabase's authentication provider manages the browser session and refresh token lifecycle.</div>}{!user && <div className="setup-notice"><strong>No account session.</strong>Sign in to access account controls. <Link href="/login">Sign in</Link></div>}</div>}
+      {view === "settings" && <div className="profile-form"><div className="workspace-panel-heading"><div><h2>Account and privacy</h2><p>Manage local drafts and account access; review the deletion status below.</p></div><span className="heading-mark"><ShieldCheck size={17} /></span></div><div className="data-panel" style={{ marginTop: 0 }}><div className="data-panel-head"><h2>Local drafts</h2></div><div className="data-row"><div className="data-row-main"><strong>Clear this browser&apos;s TRACE drafts</strong><small>Removes {localDrafts.length} locally stored investigation{localDrafts.length === 1 ? "" : "s"}. Does not delete cloud data.</small></div><button className="icon-button" type="button" aria-label="Clear all local drafts" onClick={() => { if (window.confirm("Clear all TRACE local drafts from this browser?")) { window.localStorage.removeItem("trace.local-investigations.v1"); setLocalDrafts([]); setNotice("Local drafts cleared from this browser."); } }}><Trash2 size={14} /></button></div></div><div className="data-panel"><div className="data-panel-head"><h2>Account deletion</h2></div><div className="setup-notice"><strong>Self-service account deletion is paused.</strong> This deployment uses Supabase Auth shared with other products. TRACE will not delete the shared authentication account or risk cascading into another app. A TRACE-only deletion process has not been verified. Contact the TRACE operator through an approved support channel; no support contact is configured in this interface.</div></div>{user && <div className="setup-notice"><strong>Session controls</strong>Use the Workspace menu to sign out. Supabase's authentication provider manages the browser session and refresh token lifecycle.</div>}{!user && <div className="setup-notice"><strong>No account session.</strong>Sign in to access account controls. <Link href="/login">Sign in</Link></div>}</div>}
 
       <div className="workspace-below-note"><span><Cloud size={15} /> Data boundary</span><p>TRACE only reads cloud records through the signed-in user&apos;s public key and PostgreSQL Row Level Security. Administrative service-role credentials are never used in browser code.</p><Link href="/privacy">Privacy details <ArrowRight size={13} /></Link></div>
     </div>
