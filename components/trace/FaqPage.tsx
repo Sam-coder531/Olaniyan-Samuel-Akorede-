@@ -9,7 +9,7 @@ const faqs = [
   { q: "Can I make a report public?", a: "When cloud storage is configured, an owner may deliberately choose private, unlisted or public sharing. Private is the default. Review the content for personal information first. Local-only reports have no shareable web URL." },
   { q: "Are sources independently verified?", a: "No. A source listed in a report may be user-submitted or returned by a retrieval service. TRACE preserves its origin and labels it unverified unless a real verification process has been implemented. A source's reputation is not proof that an individual statement is correct." },
   { q: "How do corrections work?", a: "Cloud report versions are designed to be appended as corrections or updates. The database migration includes versioned report snapshots. A public release should also publish a correction policy and make change history visible. Local-only changes replace the saved browser draft." },
-  { q: "Who created TRACE?", a: "TRACE was founded and created by Olaniyan Samuel Akorede, who owns the product vision and directs its development. The project may use AI-assisted coding; it does not claim that generated code was personally written by the founder." },
+  { q: "Who created TRACE?", a: "Olaniyan Samuel Akorede is the Founder and Creator of TRACE." },
 ];
 
 export function FaqPage() {
