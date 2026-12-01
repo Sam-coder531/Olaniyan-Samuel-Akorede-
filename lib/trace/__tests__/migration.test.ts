@@ -72,6 +72,7 @@ test("TRACE migration executes in an isolated PostgreSQL-compatible fixture and 
     await database.exec(`
       create role anon;
       create role authenticated;
+      create role service_role;
       alter default privileges in schema public grant execute on functions to anon, authenticated;
       create schema auth;
       create table auth.users (
@@ -86,37 +87,55 @@ test("TRACE migration executes in an isolated PostgreSQL-compatible fixture and 
     const migration = await readFile(resolve(process.cwd(), "supabase/migrations/202611300001_trace_core.sql"), "utf8");
     const urlValidatorFix = await readFile(resolve(process.cwd(), "supabase/migrations/202611300002_trace_url_validator_fix.sql"), "utf8");
     const functionAclHardening = await readFile(resolve(process.cwd(), "supabase/migrations/202611300003_trace_function_acl_hardening.sql"), "utf8");
+    const sharedAuthSafety = await readFile(resolve(process.cwd(), "supabase/migrations/20261201044221_trace_shared_auth_safety.sql"), "utf8");
     await database.exec(migration);
     await database.exec(urlValidatorFix);
     await database.exec(functionAclHardening);
+    await database.exec(sharedAuthSafety);
     // Re-running all migrations checks policy, trigger, grant and validator idempotency.
     await database.exec(migration);
     await database.exec(urlValidatorFix);
     await database.exec(functionAclHardening);
+    await database.exec(sharedAuthSafety);
 
     const functionPrivileges = await database.query<{
       anonCanSave: boolean;
       anonCanModerate: boolean;
       anonCanReadShared: boolean;
       authenticatedCanSave: boolean;
-      anonCanCallSignupTrigger: boolean;
-      authenticatedCanCallSignupTrigger: boolean;
+      anonCanEnsureProfile: boolean;
+      authenticatedCanEnsureProfile: boolean;
+      anonCanDeleteAccount: boolean;
+      authenticatedCanDeleteAccount: boolean;
+      serviceRoleCanDeleteAccount: boolean;
+      traceSignupTriggerExists: boolean;
+      signupTriggerFunctionExists: boolean;
     }>(`
       select
         has_function_privilege('anon', 'public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text)', 'execute') as "anonCanSave",
         has_function_privilege('anon', 'public.get_moderation_queue(integer)', 'execute') as "anonCanModerate",
         has_function_privilege('anon', 'public.get_shared_report(uuid)', 'execute') as "anonCanReadShared",
         has_function_privilege('authenticated', 'public.save_investigation(uuid, text, text, text, text, jsonb, jsonb, jsonb, jsonb, text, text)', 'execute') as "authenticatedCanSave",
-        has_function_privilege('anon', 'public.create_trace_profile_after_signup()', 'execute') as "anonCanCallSignupTrigger",
-        has_function_privilege('authenticated', 'public.create_trace_profile_after_signup()', 'execute') as "authenticatedCanCallSignupTrigger"
+        has_function_privilege('anon', 'public.ensure_my_trace_profile()', 'execute') as "anonCanEnsureProfile",
+        has_function_privilege('authenticated', 'public.ensure_my_trace_profile()', 'execute') as "authenticatedCanEnsureProfile",
+        has_function_privilege('anon', 'public.delete_my_account()', 'execute') as "anonCanDeleteAccount",
+        has_function_privilege('authenticated', 'public.delete_my_account()', 'execute') as "authenticatedCanDeleteAccount",
+        has_function_privilege('service_role', 'public.delete_my_account()', 'execute') as "serviceRoleCanDeleteAccount",
+        exists (select 1 from pg_trigger where tgname = 'trace_auth_user_profile' and not tgisinternal) as "traceSignupTriggerExists",
+        exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'create_trace_profile_after_signup') as "signupTriggerFunctionExists"
     `);
     assert.deepEqual(functionPrivileges.rows[0], {
       anonCanSave: false,
       anonCanModerate: false,
       anonCanReadShared: true,
       authenticatedCanSave: true,
-      anonCanCallSignupTrigger: false,
-      authenticatedCanCallSignupTrigger: false,
+      anonCanEnsureProfile: false,
+      authenticatedCanEnsureProfile: true,
+      anonCanDeleteAccount: false,
+      authenticatedCanDeleteAccount: false,
+      serviceRoleCanDeleteAccount: false,
+      traceSignupTriggerExists: false,
+      signupTriggerFunctionExists: false,
     });
 
     const urlChecks = await database.query<{ url: string; accepted: boolean }>(`
@@ -142,7 +161,22 @@ test("TRACE migration executes in an isolated PostgreSQL-compatible fixture and 
       otherUserId,
       {},
     ]);
+    const profilesBeforeUse = await database.query<{ count: number }>("select count(*)::integer as count from public.profiles");
+    assert.equal(profilesBeforeUse.rows[0].count, 0, "TRACE does not create rows for every signup in shared auth.users");
     await database.query("insert into public.user_roles (user_id, role, assigned_by) values ($1, 'moderator', $1), ($1, 'admin', $1)", [ownerId]);
+    await database.exec("set role authenticated");
+    await database.query("select set_config('request.jwt.claim.sub', $1, false)", [ownerId]);
+    await assert.rejects(database.query("select public.delete_my_account()"), /permission denied/i);
+
+    const ensuredProfile = await database.query<{ profile: { display_name: string; locale: string } }>(
+      "select public.ensure_my_trace_profile() as profile",
+    );
+    assert.deepEqual(ensuredProfile.rows[0].profile, { display_name: "TRACE reviewer", locale: "en" });
+    const ownerProfileCount = await database.query<{ count: number }>("select count(*)::integer as count from public.profiles where id = $1", [ownerId]);
+    assert.equal(ownerProfileCount.rows[0].count, 1);
+
+    await database.exec("reset role");
+    await assert.rejects(database.query("select public.delete_my_account()"), /Self-service deletion is disabled while Auth is shared/i);
     await database.exec("set role authenticated");
     await database.query("select set_config('request.jwt.claim.sub', $1, false)", [ownerId]);
 

@@ -174,7 +174,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
         </div>
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} TRACE. The name is provisional; trademark and domain availability have not been checked.</span>
-          <span>Founded and created by <Link href="/founder">Olaniyan Samuel Akorede</Link></span>
+          <span>Founder and Creator: <Link href="/founder">Olaniyan Samuel Akorede</Link></span>
           <span className="footer-tagline">Evidence before certainty.</span>
         </div>
       </footer>

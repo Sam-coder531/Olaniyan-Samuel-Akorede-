@@ -12,9 +12,10 @@
 
 ## Not done / not verified
 
-- Vercel production deployment `dpl_7xsum5vy3fLUgGoDXqtquJEZXPMo` built commit `41c6f94516f0ac3cb111604972c69d0863534340`, reports READY, and has alias `https://trace-evidence-platform.vercel.app/`. The project reports `ssoProtection: all_except_custom_domains` and the deployment `public: false`, so public unauthenticated access has not been verified and may be gated by Vercel login.
-- No live test users or end-to-end verification of cloud authentication/report persistence, public/unlisted sharing, correction/moderation workflows or account deletion.
-- The shared `appmint` Auth `site_url` is now the TRACE Vercel alias and its redirect allowlist includes the alias. This is a global setting in a project shared by other apps.
+- The Vercel production alias is `https://trace-evidence-platform.vercel.app/`. Deployment Protection is configured for non-custom domains (`ssoProtection: all_except_custom_domains`); public unauthenticated access has not been verified and may be gated by Vercel login.
+- No live test users or end-to-end verification of cloud authentication/report persistence, public/unlisted sharing, correction/moderation workflows or a safe TRACE-only account-deletion process. The former shared-project `delete_my_account()` RPC deleted the caller's global `auth.users` identity. Migration 004 was applied as `trace_shared_auth_safety` (version `20261201044221`); live catalog checks confirm its trigger removal, profile RPC grants and fail-closed deletion ACL. The TRACE source removes the deletion control; an older deployment may still display it, but the live RPC cannot execute. No deletion RPC was invoked; the migration changed DDL only, with no intentional row changes. A full Supabase backup/export was not available through the connector.
+- The shared `appmint` Auth `site_url` was last observed at the TRACE Vercel alias and its redirect allowlist includes the alias. This is a global setting in a project shared by other apps.
+- The separate EQUINOX Supabase project `nullspace` has public SELECT and permissive direct INSERT policies on `equinox_rooms`/`equinox_accords`; anon/auth roles also have table-level grants. The room seal RPC stores client-supplied valuations in plaintext and does not verify participant identity or commitments. Realtime health reported `ACTIVE_HEALTHY` but also `db_connected: false` and `replication_connected: false`; no client subscription or live write was tested. See [security notes](security.md) for details.
 - No AI or Google API keys configured; no provider request verified.
 - No cloud storage bucket configured; no upload, OCR, malware scan, provenance/C2PA verification or arbitrary URL fetching.
 - No distributed rate limit, audit/monitoring service, independent security audit or legal review.
@@ -22,4 +23,4 @@
 
 ## Existing products and external resources
 
-The existing EQUINOX application code is still present in the repository. TRACE uses the explicitly user-selected shared `appmint` Supabase backend and the existing Vercel project `trace-evidence-platform`; do not treat either as dedicated or production-audited. GitHub Pages serves only a static edition, while CI validates the full server build.
+The existing EQUINOX components and `nullspace` client are still present in the repository, but no current `app/` route imports or mounts `EquinoxApp`; its exposure through the TRACE deployment is not established. TRACE uses the explicitly user-selected shared `appmint` Supabase backend and the existing Vercel project `trace-evidence-platform`; do not treat either as dedicated or production-audited. GitHub Pages serves only a static edition, while CI validates the full server build.
