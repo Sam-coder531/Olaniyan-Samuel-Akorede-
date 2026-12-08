@@ -1,0 +1,23 @@
+# Data factory image: NeMo Curator + DataTrove + local pipeline.
+FROM python:3.11-slim AS base
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libgomp1 curl && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/frontier
+COPY pyproject.toml README.md ./
+COPY data_factory ./data_factory
+COPY configs ./configs
+
+# CPU-friendly core; RAPIDS extras are layered on GPU cluster builds.
+RUN pip install --no-cache-dir -e ".[data,dev]" || pip install --no-cache-dir -e .
+
+# Optional RAPIDS/NeMo Curator layer (build with --build-arg RAPIDS=1)
+ARG RAPIDS=0
+RUN if [ "$RAPIDS" = "1" ]; then \
+      pip install --no-cache-dir nemo-curator cudf-cu12 dask distributed; \
+    fi
+
+ENTRYPOINT ["python3", "-m", "data_factory.cli"]
+CMD ["--help"]

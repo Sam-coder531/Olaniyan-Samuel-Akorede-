@@ -1,0 +1,70 @@
+# Pretraining blend: general web + clean copyright with FinePDFs < 25% cap.
+# Token counts are pool sizes; weights are sampling proportions.
+name: pretrain_general_v1
+stage: pretrain
+datasets:
+  - name: nemotron_cc_v2
+    weight: 0.30
+    tokens: 6300000000000
+    path: data/web/nemotron_cc_v2
+    license: NVIDIA Open Model License
+    modality: text
+    requires_decontamination: true
+  - name: dolma_3
+    weight: 0.22
+    tokens: 6000000000000
+    path: data/web/dolma_3
+    license: OLMo 2.1 / AI2 ImpACT
+    modality: text
+    requires_decontamination: true
+  - name: dclm_baseline
+    weight: 0.14
+    tokens: 4000000000000
+    path: data/web/dclm_baseline
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: fineweb_edu
+    weight: 0.12
+    tokens: 1300000000000
+    path: data/web/fineweb_edu
+    license: ODC-BY
+    modality: text
+    requires_decontamination: true
+  - name: fineweb_2
+    weight: 0.10
+    tokens: 2000000000000
+    path: data/web/fineweb_2
+    license: ODC-BY
+    modality: text
+    language: multi
+    requires_decontamination: true
+  - name: common_pile_v0_1
+    weight: 0.06
+    tokens: 1000000000000
+    path: data/web/common_pile
+    license: CC0 / per-source permissive
+    modality: text
+    requires_decontamination: true
+  - name: the_stack_v2
+    weight: 0.04
+    tokens: 6400000000000
+    path: data/code/the_stack_v2
+    license: ODC-By (v2.2.0 opt-out compliant)
+    modality: text
+    requires_decontamination: true
+  - name: megamath
+    weight: 0.01
+    tokens: 370000000000
+    path: data/math/megamath
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: finepdfs
+    weight: 0.01
+    tokens: 500000000000
+    path: data/pdf/finepdfs
+    license: ODC-BY
+    modality: text
+    max_fraction: 0.25          # HARD CAP: FinePDFs strictly < 25%
+    requires_decontamination: true

@@ -1,0 +1,175 @@
+# =============================================================================
+# TIER 2 — Mid cluster (32x–256x H100/H200) or decentralized prime-rl ring
+# Continual pretraining, multimodal alignment, full RLVR.
+# =============================================================================
+tier: 2
+name: tier_2_mid_cluster
+hardware:
+  gpus: 128
+  gpu_type: H100-80GB        # or H200-141GB
+  vram_gb_per_gpu: 80
+  interconnect: InfiniBand-400G   # fallback: prime-rl over internet
+  nodes: 16
+  node_gpus: 8
+
+foundation:
+  path: B                    # from-scratch scaling with warm-start option
+  architecture: hybrid_latent_moe
+  warm_start_checkpoint: null # set to a Path A checkpoint to warm-start
+  dtype: bfloat16
+  max_context_len: 262144    # 262k tokens
+  model:
+    hidden_size: 5120
+    num_layers: 48
+    num_attention_heads: 40
+    num_kv_heads: 8
+    mla_head_dim: 128
+    mla_qk_rope_head_dim: 64
+    mla_kv_lora_rank: 512
+    mla_qk_lora_rank: 1536
+    ssm:
+      state_size: 128
+      conv_kernel: 4
+      hybrid_ratio: 7         # 7 SSM/Delta layers : 1 global Gated-MLA layer
+    moe:
+      enabled: true
+      num_experts: 64
+      top_k: 8
+      latent_moe: true        # expert compute in narrow latent space
+      latent_dim: 1024
+      shared_experts: 2
+    mtp:
+      enabled: true
+      num_heads: 3
+    diffusion:
+      enabled: true
+      modes: [autoregressive, discrete_diffusion, self_speculative]
+    early_fusion:
+      enabled: true
+      modalities: [text, image_patch, audio, action]
+      vocab_size: 327680
+
+training:
+  backend: torchtitan         # torchtitan | megatron_core
+  parallelism:
+    tensor_parallel: 4
+    pipeline_parallel: 2
+    expert_parallel: 8
+    context_parallel: 2
+    sequence_parallel: true
+  precision: mxfp8            # MXFP8 autocast + FP8 GEMM where supported
+  kernels:
+    flash_attention: true
+    liger_kernel: true
+  data:
+    blend_config: configs/data/pretraining_blend.yaml
+    anneal_config: configs/data/annealing_cooldown.yaml
+    tokens_per_step: 8388608  # 8M tokens / step
+    global_batch_size: 1024
+    shuffle_seed: 20261208
+  optimizer:
+    name: adamw
+    lr: 3.0e-4
+    min_lr: 3.0e-5
+    beta1: 0.9
+    beta2: 0.95
+    weight_decay: 0.1
+    grad_clip: 1.0
+    warmup_tokens: 41943040
+  schedule: chinchilla        # D = 20N, C ~ 6ND (see models/scaling.py)
+  compute_budget_flops: 4.0e23
+  gradient_parity_check: true
+
+multimodal_alignment:
+  mixture_config: configs/data/dcvlm_mixture.yaml
+  stages:
+    - name: modality_alignment
+      datasets: [emilia_large, koala_36m, open_x_embodiment]
+      lr: 1.0e-4
+    - name: instruction_tuning
+      mixture: dcvlm_baseline_70_15_10_5
+      lr: 2.0e-5
+
+post_training:
+  sft:
+    datasets:
+      - nemotron_cascade_2_sft          # 15.87M samples
+      - openr1_math_46k_8192
+      - mathx_5m
+      - nemotron_science_v1             # CC BY 4.0
+      - nemotron_sft_competitive_programming_v2
+      - nemotron_sft_multilingual_v1
+      - agent_trove                    # 1.7M agentic samples
+    seq_len: 8192
+    lr: 2.0e-5
+  rlvr:
+    enabled: true
+    backend: verl
+    rollout_engine: vllm
+    rollout_n: 16
+    kl_coeff: 0.0005
+    num_iterations: 8000
+    max_response_len: 16384
+    reward:
+      math: math_verify
+      code: sandboxed_unit_tests
+      agent: prime_verifiers_v1
+      gui: os_atlas_env_checker        # OSWorld-Verified traces EXCLUDED
+    sandbox:
+      runtime: gvisor
+      network_egress: deny
+      timeout_s: 60
+    reward_hacking:
+      enabled: true
+      flag_rate_threshold: 0.0016
+
+inference:
+  engine: vllm
+  quantization: fp8
+  speculative:
+    enabled: true
+    method: specscale
+    draft_tokens: 6
+  test_time:
+    strategy: mcts             # best_of_n | beam | mcts | budget_forcing
+    beam_width: 4
+    mcts:
+      simulations: 64
+      exploration_c: 1.414
+      pruner: prm              # step-level verification + early branch pruning
+    prm: Qwen/Qwen2.5-Math-PRM-72B
+    genprm: true               # code-executing GenPRM verifier
+    max_think_tokens: 32768
+    budget_forcing:
+      enabled: true
+      min_think: 1024
+      max_think: 65536
+
+continual_learning:
+  seal: { enabled: true, edit_interval_tokens: 8192, lora_rank: 32 }
+  doc_to_lora: { enabled: true, adapter_rank: 32 }
+  titans: { enabled: true, memory_tokens: 65536 }
+  hippo_rag2: { enabled: true, index_path: /var/lib/frontier/memory/hipporag2_t2 }
+
+formal_verification:
+  lean4:
+    enabled: true
+    toolchain: leanprover/lean4:v4.12.0
+    prover: deepseek-ai/DeepSeek-Prover-V2-671B
+    auditor: { block_sorry: true, faithfulness_threshold: 0.95 }
+
+evolution:
+  openevolve: { enabled: true, population_size: 16, generations: 100, mutation_rate: 0.3 }
+
+world_model:
+  echo:
+    enabled: true             # predict tool/environment transitions before acting
+    horizon: 4
+    loss_weight: 0.1
+
+evaluation:
+  harness: inspect_ai
+  suites: [hle, arc_agi_3, osworld_2_0, livecodebench, agentsafe, golden_regression]
+  contamination_max_score_delta: 0.02
+  safety_floor: { agentsafe_block_rate_max: 0.05 }
+  promotion: { require_all_gates: true }

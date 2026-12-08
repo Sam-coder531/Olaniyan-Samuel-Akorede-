@@ -1,0 +1,32 @@
+# DCVLM-Baseline empirically optimal multimodal mixture:
+#   70% multimodal instruction-tuning
+#   15% text-only
+#   10% image-caption pairs
+#    5% interleaved documents
+name: dcvlm_baseline
+stage: alignment
+mixture:
+  multimodal_instruction: 0.70
+  text_only: 0.15
+  image_caption_pairs: 0.10
+  interleaved_documents: 0.05
+sources:
+  multimodal_instruction:
+    - dcvlm
+    - finevision
+    - obelics
+    - pixmo
+  text_only:
+    - nemotron_cc_filtered
+  image_caption_pairs:
+    - finevision_captions
+    - infimm_webmath_40b_captions
+  interleaved_documents:
+    - obelics_interleaved
+    - finevision_interleaved
+registry:                    # pool sizes for capacity planning
+  dcvlm: { tokens: 6000000000000, license: ODC-BY, modality: vision }
+  finevision: { samples: 24000000, license: ODC-BY, modality: vision }
+  obelics: { tokens: 3400000000, license: ODC-BY, modality: vision }
+  pixmo: { tokens: 500000000, license: AI2 ImpACT, modality: vision }
+  infimm_webmath_40b: { tokens: 40000000000, license: ODC-BY, modality: vision }

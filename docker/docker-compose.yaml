@@ -1,0 +1,53 @@
+# Local development stack: data factory + mock serving + eval gate.
+# GPU training images are launched per-node (see RUNBOOK.md), not here.
+version: "3.9"
+
+services:
+  data-factory:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.data
+    volumes:
+      - ../configs:/opt/frontier/configs:ro
+      - ../data:/opt/frontier/data
+      - frontier-data:/opt/frontier/.frontier_data
+    command: ["validate-blend", "configs/data/pretraining_blend.yaml"]
+
+  curator:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.data
+      args:
+        RAPIDS: "1"
+    profiles: ["gpu-data"]
+    volumes:
+      - ../data:/opt/frontier/data
+      - frontier-data:/opt/frontier/.frontier_data
+    command: ["run", "--input", "data/raw/*.jsonl", "--backend", "nemo",
+              "--format", "webdataset", "--out", ".frontier_data/shards"]
+
+  serving:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.serve
+    ports:
+      - "30000:30000"
+      - "8000:8000"
+    profiles: ["serve"]
+    command: ["python3", "-m", "sglang.launch_server", "--model-path",
+              "Qwen/Qwen3.6-27B", "--host", "0.0.0.0", "--port", "30000"]
+
+  evaluator:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.eval
+    volumes:
+      - ../configs:/opt/frontier/configs:ro
+      - ../data/evals:/opt/frontier/data/evals:ro
+      - frontier-evals:/opt/frontier/.frontier_evals
+    profiles: ["eval"]
+    command: ["--help"]
+
+volumes:
+  frontier-data:
+  frontier-evals:
