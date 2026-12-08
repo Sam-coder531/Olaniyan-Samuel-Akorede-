@@ -207,7 +207,6 @@ def plan_from_config(foundation: dict[str, Any], training: dict[str, Any]) -> Sc
     vocab = int(model_raw.get("early_fusion", {}).get("vocab_size", 327_680))
     moe = model_raw.get("moe", {}) or {}
     experts = int(moe.get("num_experts", 0)) if moe.get("enabled") else 0
-    top_k = int(moe.get("top_k", 0))
     latent = bool(moe.get("latent_moe", True))
     latent_dim = int(moe.get("latent_dim", 1024))
     ffn = h * 4

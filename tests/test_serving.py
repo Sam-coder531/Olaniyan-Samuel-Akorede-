@@ -23,7 +23,7 @@ def test_heuristic_prm_scores_steps():
 
 
 def test_prm_hedges_lower_confidence():
-    prm = HePRM = HeuristicPRM()
+    prm = HeuristicPRM()
     hedged = "Maybe I think this could be right, not sure though."
     solid = "The integral evaluates to exactly 4.0, therefore the answer is 4."
     assert prm.score(solid).mean_p > prm.score(hedged).mean_p

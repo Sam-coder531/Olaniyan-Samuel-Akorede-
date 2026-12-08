@@ -10,29 +10,25 @@ datasets:
     license: NVIDIA Open Model License
     modality: text
     requires_decontamination: true
-  - name: dolma_3
-    weight: 0.22
-    tokens: 6000000000000
-    path: data/web/dolma_3
-    license: OLMo 2.1 / AI2 ImpACT
-    modality: text
-    requires_decontamination: true
+  # dolma_3 REMOVED: license "OLMo 2.1 / AI2 ImpACT" is non-commercial
+  # (license-blocked for commercial-safe mixtures — fail-closed audit).
+  # Its 0.22 mass was redistributed to Apache-2.0 / ODC-BY sources below.
   - name: dclm_baseline
-    weight: 0.14
+    weight: 0.24
     tokens: 4000000000000
     path: data/web/dclm_baseline
     license: Apache-2.0
     modality: text
     requires_decontamination: true
   - name: fineweb_edu
-    weight: 0.12
+    weight: 0.16
     tokens: 1300000000000
     path: data/web/fineweb_edu
     license: ODC-BY
     modality: text
     requires_decontamination: true
   - name: fineweb_2
-    weight: 0.10
+    weight: 0.14
     tokens: 2000000000000
     path: data/web/fineweb_2
     license: ODC-BY

@@ -1,26 +1,80 @@
-# TRACE architecture
+# Architecture — Frontier AI Stack (independent foundation-model platform)
 
-## Investigation flow
+> Independent initiative by **Olaniyan Samuel Akorede**. This is a research
+> platform. The model is NOT trained to frontier capability and no benchmark
+> score in this repository is claimed as a trained result.
 
-1. A user chooses text, a URL/video link or a local image/PDF. Text submissions can be split into draft claim candidates using sentence boundaries. Users edit or replace each claim; no result is treated as fact.
-2. Links are references only. Files are signature-checked and SHA-256 hashed locally; TRACE does not upload, parse, OCR or authenticate their content.
-3. The investigator adds source references manually or explicitly opts into the optional published fact-check search. Sources are attached to a claim as supporting, contradicting or contextual references. Retrieved reviews and user-submitted sources remain unverified.
-4. The user writes explanations and limitations and may leave assessments unverified, insufficient or not assessed. Factual conclusions require an explanation and citations in the UI and intended database RPC.
-5. The user exports a JSON snapshot or print view. With TRACE's configured Supabase endpoint, the user can save privately or deliberately publish a public/unlisted version. The current endpoint is the explicitly owner-approved shared `appmint` project, not a dedicated TRACE database. The original submission is excluded from the public snapshot; source URL disclosure is opt-in.
+## Design principle: MODE A first
 
-## Application structure
+| Mode | Meaning | Where enforced |
+|---|---|---|
+| **MODE A** (default) | Independent foundation model: random init, custom BPE tokenizer, own weights, own pretrain → SFT → RL → inference pipeline | `models/registry.py` — `build_independent_model()` refuses pretrained checkpoint ids (`IndependentModeError`), config keys `pretrained`/`checkpoint` with HF-style ids |
+| **MODE B** (opt-in) | Research baselines on open-weight models | explicit `mode="baseline"` + `checkpoint=<id>` only; never the default of any builder, script, Docker image, or compose service |
 
-- `app/`: Next.js App Router pages, public API routes, report links and metadata routes.
-- `components/trace/`: landing page, investigation workflow, auth, workspace, public reports, feedback and moderation UI.
-- `lib/trace/`: claim extraction, input validation, local draft parsing, report snapshot creation and Supabase clients.
-- `lib/server/rate-limit.ts`: in-process best-effort throttling for optional API routes; not production distributed rate limiting.
-- `supabase/migrations/`: TRACE schema and RPCs, applied to the user-selected shared `appmint` Supabase project. The project also serves other apps and shares its Auth users; see the deployment checklist. CI executes migrations in isolated PGlite with a minimal Supabase `auth` shim, which is not a live RLS integration test.
+There is **no silent fallback** between the modes. Selecting a pretrained
+checkpoint under MODE A raises; serving/evaluating a baseline requires the
+caller to say so.
 
-## Data flow and visibility
+## Layer map
 
-- Anonymous users can make local drafts without sending them to a backend.
-- Authenticated Supabase reads use the publishable key and rely on database RLS. Cloud save is a single RPC that stores an investigation, claims, evidence rows and a report version transactionally.
-- Shared report pages use an exact-token RPC; the public index should return only public reports. Unlisted pages are intended to be `noindex`. Private reports have no share token.
-- Feedback and suggested corrections enter a pending queue and are not added to reports automatically. Moderators see and resolve queue items through role-checked RPCs.
+```
+configs/          3 hardware tiers + data mixtures (license-audited)
+data_factory/     ingest → provenance → license audit → dedup → decontam
+                  → shard → manifests (fail-closed audits)
+models/           config, tokenizer (BPE + modality tokens), layers
+                  (dense/MoE/Mamba-2/MLA/hybrid), modalities (vision,
+                  audio, video, spatial, action), initialization,
+                  checkpoint (sha256 fail-closed), registry, pretraining
+infra/            optimizers, LR schedules, checkpoint controller,
+                  train_single (tiny CPU experiment), train_distributed
+                  (real torch DDP, ≥2 processes, parity gate)
+post_training/    sft/ (masked-loss SFT + tokenizer snapshot), rlvr/
+                  (GRPO in torch: policy+reference, clipped objective,
+                  KL; sandbox with audit + argv exec; rewards)
+serving/          HTTP API: health/model/generate/stream/metrics,
+                  KV-cache accounting, continuous batching, speculative
+                  interface (honestly reported when unavailable),
+                  PRM scorer (heuristic labelled, never as learned RM)
+evals/            suites, harness (track separation, data-side
+                  contamination probe), gatekeeper (FAIL-CLOSED release
+                  gate, HMAC-signed decisions)
+beyond_frontier/  formal (Lean 4 auditor, UNVERIFIED≠PASS), continual
+                  (Doc-to-LoRA, Titans, SEAL, HippoRAG2, weight
+                  versioning with eval-gated rollback), evolution
+                  (versioned history + rollback, never auto-deploys),
+                  world_model, sandbox backends
+scripts/          validate_env, build_data, run_sft_rlver, run_serving,
+                  run_parity, run_gate (fail-closed), supply_chain
+docker/           5 images, all non-root (`USER frontier`)
+.github/workflows ai-platform.yml: lint → tests → supply chain →
+                  docker non-root verification
+tests/            282 tests across 17 files — every test executes real
+                  code (training, HTTP, subprocess DDP, tamper detection)
+```
 
-The PGlite fixture covers selected save/version, public-token, sample owner-isolation, moderation and function-ACL behavior; it is not a full Supabase emulator. Live catalog checks confirmed TRACE RLS is enabled and the private RPCs are not executable by `anon`, while only the shared-report reads remain anon-executable. Cloud Auth, cross-account RLS isolation and report workflows remain unverified end to end.
+## Data flow (one training run)
+
+1. `configs/data/pretraining_blend.yaml` → `audit_blend()` — commercial-safe
+   license allowlist, FinePDFs < 25 % cap, decontamination flags.
+2. `data_factory` builds provenance records (source, license, attribution,
+   dates, filter history, dedup, decontamination) per document.
+3. `infra.train_single` (or `train_distributed` with real DDP) initializes a
+   random model (`models.initialization`), trains, checkpoints with sha256
+   manifests, and verifies reload parity.
+4. `post_training.sft` → masked-loss SFT with validation; tokenizer
+   snapshot embedded in every step directory.
+5. `post_training.rlvr.grpo_torch` → GRPO with frozen reference model and
+   KL penalty; sandboxed reward execution.
+6. `evals.harness` → suites + contamination probe + `evaluation_track`.
+7. `evals/gatekeeper` → mandatory-evidence fail-closed gate; PROMOTE only
+   with full evidence + HMAC signature. Demo/oracle evidence always BLOCKs.
+
+## Integrity contracts (do not weaken)
+
+- Checkpoints: sha256 manifest, `strict_verify=True` rejects tampering.
+- Tokenizer: format version + corpus fingerprint; round-trip tested.
+- Lean: `passed ⇔ status == PASS`; UNVERIFIED never passes.
+- Gate: missing evidence ⇒ BLOCK; unsigned PROMOTE impossible.
+- DDP: single vs distributed parity must be exact (delta 0.0) or exit 7.
+- Sandbox: argv-only execution, audit JSONL per call, local runtime
+  `production_ready=False`.

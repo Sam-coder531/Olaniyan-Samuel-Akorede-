@@ -10,8 +10,8 @@ COPY pyproject.toml README.md ./
 COPY data_factory ./data_factory
 COPY configs ./configs
 
-# CPU-friendly core; RAPIDS extras are layered on GPU cluster builds.
-RUN pip install --no-cache-dir -e ".[data,dev]" || pip install --no-cache-dir -e .
+# CPU-friendly core + data tooling (fail-closed: no fallback install).
+RUN pip install --no-cache-dir -e ".[data,dev]"
 
 # Optional RAPIDS/NeMo Curator layer (build with --build-arg RAPIDS=1)
 ARG RAPIDS=0
@@ -20,4 +20,10 @@ RUN if [ "$RAPIDS" = "1" ]; then \
     fi
 
 ENTRYPOINT ["python3", "-m", "data_factory.cli"]
+
+# Non-root runtime user (supply-chain / container hardening).
+RUN useradd --create-home --shell /usr/sbin/nologin frontier \
+ && mkdir -p /opt/frontier /var/lib/frontier \
+ && chown -R frontier:frontier /opt/frontier /var/lib/frontier
+USER frontier
 CMD ["--help"]

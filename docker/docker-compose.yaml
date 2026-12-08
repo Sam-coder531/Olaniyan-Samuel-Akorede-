@@ -30,12 +30,18 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.serve
+    volumes:
+      # MODE A default: our independent checkpoint (hash-verified load).
+      - ../.frontier_ckpt:/var/lib/frontier/ckpt:ro
     ports:
-      - "30000:30000"
       - "8000:8000"
     profiles: ["serve"]
-    command: ["python3", "-m", "sglang.launch_server", "--model-path",
-              "Qwen/Qwen3.6-27B", "--host", "0.0.0.0", "--port", "30000"]
+    # Open-weight MODE B baselines are an explicit override, never default:
+    #   command: ["python3", "-m", "sglang.launch_server",
+    #             "--model-path", "<open-weight-id>", "--host", "0.0.0.0",
+    #             "--port", "30000"]
+    command: ["python3", "-m", "serving.server", "--ckpt",
+              "/var/lib/frontier/ckpt", "--host", "0.0.0.0", "--port", "8000"]
 
   evaluator:
     build:

@@ -12,7 +12,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from models.config import ModelConfig
-from models.layers.mamba2 import DeltaAttention, Mamba2
+from models.layers.mamba2 import Mamba2
 from models.layers.mla import GatedMLA
 from models.layers.latent_moe import build_mlp
 
@@ -44,7 +44,12 @@ class HybridLayer(nn.Module):
         else:
             x = self.mixer(x)
             cache = None
-        ffn_out, aux = self.ffn(self.norm2(x).reshape(-1, x.shape[-1]))
+        flat = self.norm2(x).reshape(-1, x.shape[-1])
+        ffn_result = self.ffn(flat)
+        if isinstance(ffn_result, tuple):
+            ffn_out, aux = ffn_result          # MoELayer -> (out, aux_loss)
+        else:
+            ffn_out, aux = ffn_result, x.new_zeros(())   # dense Expert
         x = x + ffn_out.view_as(x)
         return x, aux, cache
 

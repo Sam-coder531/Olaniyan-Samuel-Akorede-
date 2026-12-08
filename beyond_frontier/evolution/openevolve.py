@@ -155,12 +155,12 @@ class TextMutators:
     @staticmethod
     def _reorder_independent_lines(program: str) -> str:
         lines = program.splitlines()
-        assigns = [(i, l) for i, l in enumerate(lines)
-                   if l.strip().startswith(("x =", "y =", "total =", "acc ="))]
+        assigns = [(i, ln) for i, ln in enumerate(lines)
+                   if ln.strip().startswith(("x =", "y =", "total =", "acc ="))]
         if len(assigns) < 2:
             return program
         idxs = [i for i, _ in assigns]
-        vals = [l for _, l in assigns]
+        vals = [ln for _, ln in assigns]
         random.shuffle(vals)
         for i, v in zip(idxs, vals):
             lines[i] = v
@@ -220,6 +220,11 @@ class OpenEvolve:
         self.population: list[Candidate] = []
         self.all_time_best: Candidate | None = None
         self.stats = EvolutionStats()
+        from beyond_frontier.evolution.versioning import EvolutionHistory
+
+        self.history = EvolutionHistory(
+            store_dir=Path(self.config.out_dir) / "history",
+        )
         seed_c = Candidate(
             program=seed_program,
             program_id=Candidate.make_id(seed_program),
@@ -319,7 +324,18 @@ class OpenEvolve:
         t0 = time.time()
         history = []
         for _ in range(self.config.generations):
-            history.append(self.step())
+            stats = self.step()
+            history.append(stats)
+            # commit an immutable version per generation (rollback target)
+            self.history.commit_generation(
+                generation=self.stats.generation,
+                population=list(self.population),
+                best_program_id=self.all_time_best.program_id
+                if self.all_time_best else None,
+                best_score=self.stats.best_score,
+                rng_state=self.rng.getstate(),
+                stats=stats,
+            )
         self.stats.elapsed_s = time.time() - t0
         report = {
             "generations": self.stats.generation,
@@ -330,6 +346,9 @@ class OpenEvolve:
             "flaky_rejections": self.guard.rejected_flaky,
             "elapsed_s": round(self.stats.elapsed_s, 2),
             "history_tail": history[-5:],
+            "versions": self.history.versions(),
+            "history_summary": self.history.summary(),
+            "auto_deploy": False,   # evolution NEVER deploys by itself
         }
         self.save(Path(self.config.out_dir))
         logger.info("OpenEvolve complete: %s", json.dumps(report))

@@ -23,5 +23,16 @@ RUN pip install --no-cache-dir -e ".[torch,serving,evals]" || \
 
 EXPOSE 8000 30000
 # Default: SGLang; override with `docker run ... <model-id>` or vLLM argv.
-CMD ["python3", "-m", "sglang.launch_server", "--model-path", "Qwen/Qwen3.6-27B",
-     "--host", "0.0.0.0", "--port", "30000"]
+
+# Non-root runtime user (supply-chain / container hardening).
+RUN useradd --create-home --shell /usr/sbin/nologin frontier \
+ && mkdir -p /opt/frontier /var/lib/frontier \
+ && chown -R frontier:frontier /opt/frontier /var/lib/frontier
+USER frontier
+# Default: serve OUR independent checkpoint (MODE A, hash-verified load).
+# MODE B baselines (vLLM/SGLang + open-weight ids) are an EXPLICIT override:
+#   docker run ... frontier-serve python3 -m sglang.launch_server \
+#     --model-path <open-weight-id> --host 0.0.0.0 --port 30000
+# Open-weight models are NEVER the default.
+CMD ["python3", "-m", "serving.server", "--ckpt", "/var/lib/frontier/ckpt",
+     "--host", "0.0.0.0", "--port", "8000"]

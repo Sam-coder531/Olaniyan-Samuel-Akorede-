@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -203,7 +202,7 @@ def build_plan(
 def run_local_simulation(tier_path: str | Path, steps: int = 6) -> dict[str, Any]:
     """Dependency-free DiLoCo/TOPLOC simulation used by CI to validate the
     decentralized stack's aggregation + trust logic end-to-end."""
-    tier = load_tier(tier_path)
+    load_tier(tier_path)  # validates the tier file (fail-closed)
     sites = [
         SiteConfig("site-a", "https://a.example.com", gpus=8),
         SiteConfig("site-b", "https://b.example.com", gpus=8),

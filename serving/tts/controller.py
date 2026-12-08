@@ -16,12 +16,11 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from serving.engine import Completion, EngineClient, MockEngine, build_engine
+from serving.engine import EngineClient, MockEngine, build_engine
 from serving.prm.scorer import PRMScore, PRMScorer, split_steps
 
 logger = logging.getLogger(__name__)

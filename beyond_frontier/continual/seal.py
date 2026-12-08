@@ -22,7 +22,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -94,7 +94,6 @@ class LoRAAdapter:
     def __init__(self, rank: int = 16, dim: int = 64, seed: int = 0):
         self.rank = rank
         self.dim = dim
-        rng = np.random.default_rng(seed)
         self.A = np.zeros((dim, rank))
         self.B = np.zeros((rank, dim))
         self.steps = 0

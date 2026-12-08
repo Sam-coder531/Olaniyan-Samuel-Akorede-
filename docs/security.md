@@ -1,51 +1,68 @@
-# TRACE security notes and limitations
+# Security Model
 
-This document describes design intent, not a completed security audit. No security guarantee is made until the controls below are exercised against the actual deployment and database.
+> Honest scope: this is a **research platform**. Controls below are real
+> and tested, but nothing here is claimed as a production-grade boundary
+> unless explicitly marked.
 
-## Current trust boundaries
+## 1. RL/agent sandbox (`post_training/rlvr/sandbox.py`)
 
-- **Browser-only drafts:** Drafts live in `localStorage` on the current browser profile. They are not encrypted by TRACE and should not be treated as a secure vault. The UI lets a user clear them. Local storage is schema-checked before rendering, and stored evidence links must pass the HTTPS validator.
-- **Submitted text and files:** Text stays local unless the user explicitly opts into the configured AI provider or signs in and chooses cloud save. Selected JPEG, PNG, WebP or PDF files are signature-checked and hashed in the browser (10 MB maximum); bytes are not uploaded, persisted or scanned. No OCR, C2PA or authenticity claim is made.
-- **Submitted URLs:** TRACE stores links as references and does not fetch them or follow redirects. Client and SQL checks restrict saved evidence URLs to HTTPS public-looking hostnames, reject credentials/IP literals/local suffixes and restrict ports. Because TRACE does not dereference URLs, DNS/IP-range checks are not performed. Revisit the policy before adding a URL fetcher.
-- **Optional AI:** The server route requires explicit client consent, caps request bodies at 32 KiB and claim text at 6,000 characters, reads only server-side credentials, uses a timeout, and asks for claim suggestions without verdicts or private reasoning. Provider availability, privacy, retention, policy compliance and production abuse controls are not verified.
-- **Optional fact-check search:** The route caps request bodies at 8 KiB and claim text at 1,000 characters, then sends only the selected claim after consent to a fixed Google Fact Check Tools endpoint. Returned reviews are shown as unverified references. API-key presence is not a functional test.
-- **Cloud data:** The browser uses only a Supabase publishable key. Cloud writes go through a narrowly-scoped `save_investigation` RPC; table RLS is intended to scope records to owners. Public access is intended to be limited to exact-token and public-index RPCs. Migrations 001–003 are applied to the owner-selected shared `appmint` project. Migration 004 was applied as `trace_shared_auth_safety` (version `20261201044221`): live catalog checks confirmed the Auth-wide trigger and trigger function are absent, `ensure_my_trace_profile()` is executable only by `authenticated`, and the fail-closed `delete_my_account()` has no browser or service-role execution grant. The prior function deleted the caller's shared `auth.users` identity, referenced by other products. Migration 004 changed function/trigger definitions and ACLs only; no rows were intentionally modified. The Supabase connector exposed no full-project backup/export action. The TRACE source removes self-service deletion; an older deployment may still show its control, but it cannot execute the fail-closed RPC. A safe TRACE-only deletion workflow is not implemented. CI runs selected save/version, sample cross-user investigation isolation, exact-token, community and moderation flows in an isolated PGlite fixture with a minimal `auth` shim. Neither those checks nor catalog inspection verify every live policy or Supabase Auth behavior; independent security and cross-user integration testing remain necessary.
-- **Shared reports:** The server validates the shared-report RPC shape before rendering. The SQL save RPC is intended to accept only a bounded snapshot and strip/deny extra fields; verify this directly against a disposable live database before relying on it.
-- **Admin and moderation:** Role checks are database functions. Staff role assignment is manual. Moderation actions write audit records. No automatic account suspension or content takedown system exists.
+| Runtime | Isolation | Status |
+|---|---|---|
+| `SubprocessSandbox` | POSIX rlimits + argv-only exec | **NON-PRODUCTION** — no kernel syscall filtering; opt-in via `FRONTIER_ALLOW_LOCAL_SANDBOX=1`; `production_ready=False` |
+| `GVisorSandbox` | gVisor `runsc` runtime | `production_ready=True` **only if** the gVisor binary/runtime is actually detected at execution time; otherwise refuses |
+| `MicroVMSandbox` | Firecracker microVM | same detection-gated contract |
 
-## EQUINOX live backend (separate from TRACE)
+Tested properties (see `tests/test_sandbox_security.py`):
 
-A read-only review on 2026-11-30 confirmed that `lib/supabase/client.ts` has a hard-coded public endpoint fallback matching the Supabase project `nullspace` (`aluwicrhgnmymtmddvce`). This is separate from TRACE's environment-backed client. The current Next.js `app/` route tree does not import or mount `EquinoxApp`, so these findings describe dormant EQUINOX code paths and the connected project; exposure through the currently deployed TRACE routes is not established. Check any separately hosted EQUINOX client independently. The key in the browser bundle is a publishable key, not a service-role secret; RLS must therefore provide the actual boundary.
+- **No shell**: commands are argv lists; payloads like `$(id)` / backticks
+  reach the program literally (proved with `echo`).
+- **Untrusted completions travel via stdin only** — the container reward
+  verifier runs `["timeout","60","python","/verifier/verify.py", ...]` with
+  `stdin=completion`; an injection payload arrives byte-exact and is never
+  interpolated into a command line.
+- **Audit log**: every execution appends JSONL (runtime, argv hash,
+  exit code, timing, egress policy, `production_ready`).
+- **Proxy env vars are a TRIPWIRE, not a boundary** — `http_proxy` is set
+  to a black-hole address to catch accidental egress; documented as
+  `NOT a security boundary` in the code.
+- Env is rebuilt from a whitelist (secrets in the parent env are not
+  inherited); per-task temp workdirs are created and cleaned.
+- Wall-clock and CPU rlimits kill runaway processes (tested).
 
-- **Room and registry tables:** `equinox_rooms` and `equinox_accords` have RLS enabled but not forced. `anon` and `authenticated` have table-level grants for SELECT, INSERT, UPDATE, DELETE, TRUNCATE and other privileges. The live RLS policies allow SELECT on every row and INSERT with only basic code-length or digest-prefix checks. No UPDATE/DELETE policies were found, so ordinary browser roles are subject to RLS for those row operations; however, anyone can read all rows and make constrained direct inserts. RLS does not govern `TRUNCATE`; the REST path for that privilege was not tested, so the broad grant still needs least-privilege review. Room rows include `submissions`, so public reads expose their contents.
-- **Multiplayer seals — high risk:** `submitRoomSeal()` sends `values` and `commitment` to `equinox_submit_seal`. The live function is `SECURITY DEFINER`, executable by `anon`/`authenticated`, and stores those caller-supplied values in plaintext JSON. It does not authenticate a participant, verify the commitment, prevent one participant index overwriting another, or reject writes after resolution; it returns the complete room row. The public SELECT policy also makes stored submissions directly readable. These are not confidential or verified sealed bids; the current UI also uses “private,” “sealed,” and “cryptographic seals verified” language that is not supported by the implementation. Do not use live rooms for sensitive valuations or claim fairness/privacy guarantees.
-- **Commitments and certificates:** `commitPrivateValuation()` uses an 8-byte salt and truncates SHA-256 to 16 hex characters (64 bits). The caller in `EquinoxApp` discards the returned salt, and no database-side or later reveal verification is performed. Accord certificates use a full SHA-256 digest over canonical JSON, but there is no signature or trusted timestamp; verification proves only that the supplied JSON matches its own digest, not who created it or whether its claims are true. The public registry's insert policy does not bind the digest to the certificate payload, so published records are not authenticated attestations. Existing UI labels such as “Authentic & Unmodified Accord,” “Immutable Accord Registry” and “Anchored Permanently” overstate those properties and should be replaced before the feature is presented as verified.
-- **State sharing:** With a passphrase, URL state is encrypted client-side using AES-GCM with a PBKDF2-SHA-256 key derivation (60,000 iterations). Without a passphrase, the state is only Base64URL-encoded in the fragment, not encrypted. Treat those links as readable by anyone who receives the link.
-- **Realtime:** The catalog has `equinox_rooms` in the `supabase_realtime` publication (`equinox_accords` is not). The live project health endpoint reported Realtime `ACTIVE_HEALTHY`, but its payload also reported `db_connected: false` and `replication_connected: false`. No end-to-end client subscription was run; multiplayer/Realtime behavior is unverified. No room, seal RPC, registry write or database setting was changed during this audit.
+## 2. Network / secrets / supply chain
 
-Before using EQUINOX multiplayer or registry features for real users, redesign the protocol around authenticated participants and a verifiable commit/reveal or client-side encryption model; stop returning full room state before the reveal boundary; tighten table grants and policies; bind registry records to validated payloads; and test against an isolated Supabase project. Treat all existing registry entries and room results as untrusted.
+- `scripts/supply_chain.sh`: pattern-based secret scan (fails on hit),
+  CycloneDX SBOM generation (`scripts/gen_sbom.py`, self-contained),
+  `pip-audit` vulnerability audit (explicit `FRONTIER_SKIP_VULN_AUDIT=1`
+  opt-out for offline runs — never silent).
+- `requirements.lock`: exact pins of the verified environment.
+- CI (`.github/workflows/ai-platform.yml`): ruff → full test suite →
+  supply-chain gate + gitleaks history scan → Docker build with a
+  **non-root assertion** (`id -u` must not be 0).
+- All five Docker images run as `USER frontier` (non-root).
 
-## EQUINOX calculation assurance
+## 3. Checkpoint & artifact integrity
 
-The local engines calculate outcomes from supplied values; they do not authenticate participants, validate real-world inputs, enforce a legal agreement or prove that inputs were honestly submitted. Current tests exercise random cases for rent division, Adjusted Winner, Knaster and two-person fractional chore allocation; chore presets cover two- and three-person fractional mode, but there is no whole-chore-mode test. Quadratic Voting has one preset test. These are useful regression checks, not a proof for every possible input.
+- Every checkpoint has a `MANIFEST.json` with `weights_sha256`;
+  loading with `strict_verify=True` recomputes and raises on mismatch
+  (tamper test flips a byte → rejected).
+- Serving refuses to load a checkpoint whose hash does not match the
+  manifest (`LoadedModel` verification).
+- Release decisions are HMAC-SHA256 signed; `verify_decision()` recomputes
+  the payload. Unsigned PROMOTE is impossible (`unsigned_decision` gate).
+  Key: `FRONTIER_GATE_HMAC_KEY` or `.frontier_evals/gate_key` (0600).
 
-In particular, N-party fractional chore balancing is an iterative heuristic capped at 300 shifts, and whole-chore balancing is a greedy/local-search heuristic capped at 100 rounds; neither is a general global-optimality proof. The Quadratic Voting engine reports whether a vote exceeds budget but still calculates the result, and its `intensity-optimal` and `minority-protected` statuses are marked passed unconditionally. Treat these as descriptive software outputs, not verified fairness guarantees or a secure voting protocol. The two-party fractional chore and rent/Adjusted Winner tests cover narrower mathematical properties and should not be generalized to unauthenticated multiplayer submissions.
+## 4. Evaluation integrity (anti-fake)
 
-## Rate limiting and operations
+The gatekeeper **fails closed** on: demo/oracle/gold-as-prediction
+evidence, missing suites/contamination/detector/Lean/safety/golden/
+manifest evidence, UNVERIFIED Lean status, checkpoint hash mismatch,
+wrong `evaluation_track`, failed floors, missing HMAC key. Every rejection
+path has a dedicated test in `tests/test_gate_failclosed.py`.
 
-`lib/server/rate-limit.ts` is an in-memory, best-effort per-process limiter. It is not shared across instances, can reset on restart and depends on host-provided request IP headers. It is not sufficient production abuse protection. Configure a trusted distributed rate limiter, CAPTCHA, request monitoring, durable logs, alerting, quotas and provider-side limits before launch.
+## 5. Known limitations (explicit)
 
-There is no cloud file storage, malware scanning, content OCR, C2PA verifier, automated source fetcher, distributed job queue or production analytics service. `/api/health` reports configuration presence, not end-to-end health.
-
-## Required verification
-
-Before production, run automated tests that prove:
-
-- RLS isolation for two authenticated test users and anonymous users across every table and RPC.
-- Public/unlisted/private report visibility, token rotation/revocation, noindex behavior and absence of private submission/file metadata in every public response.
-- Role escalation is impossible through browser SQL/RPC calls; staff actions are auditable.
-- Account deletion removes or lawfully retains the intended records.
-- URL validators, rate limits, provider consent and timeouts hold under adversarial inputs.
-- Security headers and CSP work with the actual deployment host and do not break preview or authentication flows.
-
-The repository tests cover pure claim, URL/upload signature, local-draft and report-snapshot logic, plus selected migration/RPC behavior in PGlite. They do not prove the full database security model, Supabase-specific behavior, external integration behavior or production readiness.
+- No seccomp/AppArmor profiles ship with the local sandbox.
+- The HMAC key is symmetric; key rotation is manual.
+- Secret scanning is pattern-based; CI adds gitleaks for history.
+- No external penetration test has been performed.

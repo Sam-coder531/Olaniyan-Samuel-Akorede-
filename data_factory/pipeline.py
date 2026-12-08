@@ -16,14 +16,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from data_factory.config import DataFactoryConfig, blend_from_yaml
+from data_factory.config import DataFactoryConfig
 from data_factory.decontam import Decontaminator
 from data_factory.dedup import Deduplicator
 from data_factory.ingest import CorpusRecord, resolve_backend
 from data_factory.mixtures import audit_blend, build_pretrain_blend
 from data_factory.normalize import (
     QualityFilter,
-    content_hash,
     normalize_unicode,
     redact_pii,
 )

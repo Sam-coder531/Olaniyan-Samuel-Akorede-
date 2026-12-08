@@ -17,8 +17,15 @@ __pycache__/
 *.pyc
 .frontier_data/
 .frontier_evals/
+.frontier_ckpt/
+.frontier_sft/
+.frontier_rl/
+.frontier_serve/
+.frontier_sandbox_audit.jsonl
+sbom.cdx.json
 data/raw/
 data/sft/
+data/local/
 .pytest_cache/
 .ruff_cache/
 checkpoints/

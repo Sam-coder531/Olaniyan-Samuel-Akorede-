@@ -75,15 +75,15 @@ class Mamba2(nn.Module):
         A = -torch.exp(self.A_log.float())     # (d_inner, d_state)
 
         # Chunked sequential scan (O(T)); replaced by SSD kernel on cluster builds.
-        B_t = B_param * dt.unsqueeze(-1)       # (B, T, d_inner, d_state) via broadcast
-        B_t = B_param.unsqueeze(2) * dt.unsqueeze(-1)  # (B, T, D, N)
-        C_t = C_param.unsqueeze(2)              # (B, T, 1, N)
+        # B_t: (B, T, d_inner, d_state); A_dt: (B, T, d_inner, d_state)
+        B_t = B_param.unsqueeze(2) * dt.unsqueeze(-1)  # (B,T,1,N)*(B,T,D,1)
+        C_t = C_param.unsqueeze(2)                      # (B,T,1,N)
         h = torch.zeros(
             x_branch.shape[0], self.d_inner, self.d_state,
             device=x.device, dtype=x_branch.dtype,
         )
         ys = []
-        A_dt = torch.exp(A.unsqueeze(0) * dt)   # (B, T, D, N) discrete decay
+        A_dt = torch.exp(A.unsqueeze(0).unsqueeze(0) * dt.unsqueeze(-1))  # (B,T,D,N)
         for t in range(x_branch.shape[1]):
             h = A_dt[:, t] * h + B_t[:, t] * x_branch[:, t].unsqueeze(-1)
             y_t = (h * C_t[:, t]).sum(dim=-1)   # (B, D)

@@ -15,10 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from post_training.sft.data import (
-    load_jsonl,
     stream_mixture,
     validate_example,
-    write_jsonl,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -68,11 +66,7 @@ def train(tier: dict[str, Any], data_path: Path) -> dict[str, Any]:
         import torch
         from datasets import load_dataset
         from peft import LoraConfig
-        from transformers import (
-            AutoModelForCausalLM,
-            AutoTokenizer,
-            TrainingArguments,
-        )
+        from transformers import AutoModelForCausalLM, AutoTokenizer
         from trl import SFTConfig, SFTTrainer
     except ImportError as exc:
         return {

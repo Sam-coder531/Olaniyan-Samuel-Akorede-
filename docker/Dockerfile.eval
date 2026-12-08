@@ -23,4 +23,10 @@ RUN if [ "$INSTALL_EXTRA_HARNESS" = "1" ]; then \
     fi
 
 ENTRYPOINT ["python3", "-m", "evals.gatekeeper"]
+
+# Non-root runtime user (supply-chain / container hardening).
+RUN useradd --create-home --shell /usr/sbin/nologin frontier \
+ && mkdir -p /opt/frontier /var/lib/frontier \
+ && chown -R frontier:frontier /opt/frontier /var/lib/frontier
+USER frontier
 CMD ["--help"]

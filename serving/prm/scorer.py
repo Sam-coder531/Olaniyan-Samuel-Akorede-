@@ -17,7 +17,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +29,18 @@ class StepScore:
     index: int
     text: str
     p_correct: float
-    source: str = "prm"          # prm | omega | genprm | heuristic
+    source: str = "prm"          # prm | omega | genprm | heuristic_prm
     exec_signal: float | None = None
 
     @property
     def is_borderline(self) -> bool:
         return 0.3 <= self.p_correct <= 0.7
+
+    @property
+    def is_learned(self) -> bool:
+        """True ONLY for neural process-reward models. Heuristic scores are
+        never learned verification and must never be reported as such."""
+        return self.source in ("prm", "omega", "genprm")
 
 
 @dataclass
@@ -63,9 +69,27 @@ class PRMScore:
                 return s.index
         return None
 
+    @property
+    def is_learned(self) -> bool:
+        """Learned verification present? False when ANY step came from the
+        heuristic fallback (reporting must surface this)."""
+        return bool(self.steps) and all(s.is_learned for s in self.steps)
+
+    @property
+    def backend_label(self) -> str:
+        if not self.steps:
+            return "empty"
+        if self.is_learned:
+            return "learned_prm"
+        if all(not s.is_learned for s in self.steps):
+            return "heuristic_fallback (NOT a learned reward model)"
+        return "mixed (heuristic steps present — not full learned verification)"
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "num_steps": len(self.steps),
+            "is_learned": self.is_learned,
+            "backend_label": self.backend_label,
             "mean_p": round(self.mean_p, 4),
             "min_p": round(self.min_p, 4),
             "path_p": round(self.path_p, 6),

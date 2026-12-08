@@ -14,7 +14,6 @@ otherwise so CI enforces the same contract.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shutil
@@ -55,23 +54,36 @@ class AuditReport:
     statement: str
     lean_source: str
     nl_claim: str
-    passed: bool = True
+    status: str = "PASS"       # PASS | FAIL | UNVERIFIED (fail-closed)
     findings: list[AuditFinding] = field(default_factory=list)
     axioms_used: list[str] = field(default_factory=list)
     lean_version: str | None = None
+    source_sha256: str = ""
+
+    @property
+    def passed(self) -> bool:
+        """True ONLY for a fully verified PASS. UNVERIFIED (Lean binary
+        unavailable) never counts as passing — gates must check `status`."""
+        return self.status == "PASS"
+
+    @property
+    def unverified(self) -> bool:
+        return self.status == "UNVERIFIED"
 
     def add(self, finding: AuditFinding) -> None:
         self.findings.append(finding)
         if finding.severity == "error":
-            self.passed = False
+            self.status = "FAIL"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
+            "status": self.status,
             "statement": self.statement,
             "nl_claim": self.nl_claim[:500],
             "axioms_used": self.axioms_used,
             "lean_version": self.lean_version,
+            "source_sha256": self.source_sha256,
             "findings": [f.to_dict() for f in self.findings],
             "num_errors": sum(1 for f in self.findings if f.severity == "error"),
             "num_warnings": sum(1 for f in self.findings if f.severity == "warning"),
@@ -251,8 +263,12 @@ class LeanFaithfulnessAuditor:
     def lean_available(self) -> bool:
         return shutil.which(self.lean_binary) is not None
 
-    def run_lean(self, lean_src: str, timeout: float = 60.0) -> tuple[bool, str, list[str]]:
-        """Compile the file; extract `#print axioms` output when present."""
+    def run_lean(self, lean_src: str, timeout: float = 60.0) -> tuple[bool, str, list[str], bool]:
+        """Compile the file; extract `#print axioms` output when present.
+
+        Returns (ok, output, axioms, lean_ran). `lean_ran=False` means the
+        Lean binary was unavailable — callers must report UNVERIFIED.
+        """
         with tempfile.TemporaryDirectory(prefix="lean-audit-") as tmp:
             f = Path(tmp) / "Audit.lean"
             src = lean_src
@@ -262,7 +278,9 @@ class LeanFaithfulnessAuditor:
                 src += "\n" + "\n".join(f"#print axioms {t}" for t in thms)
             f.write_text(src, encoding="utf-8")
             if not self.lean_available():
-                return True, "lean binary not found — static checks only", []
+                # NOT a pass: without the Lean kernel nothing was verified.
+                return (False, "lean binary not found — static checks only",
+                        [], False)
             try:
                 proc = subprocess.run(
                     [self.lean_binary, str(f)],
@@ -270,16 +288,16 @@ class LeanFaithfulnessAuditor:
                     cwd=tmp,
                 )
             except subprocess.TimeoutExpired:
-                return False, "lean compilation timed out", []
+                return False, "lean compilation timed out", [], True
             output = proc.stdout + "\n" + proc.stderr
             axioms: list[str] = []
             for m in re.finditer(r"axioms\s+(\w+):\s*(.+)", output):
-                thm, ax_list = m.group(1), m.group(2)
+                ax_list = m.group(2)
                 for ax in re.findall(r"[A-Za-z_.'][\w'.]*", ax_list):
                     if ax not in axioms:
                         axioms.append(ax)
             ok = proc.returncode == 0
-            return ok, output[-4000:], axioms
+            return ok, output[-4000:], axioms, True
 
     def audit(
         self,
@@ -300,9 +318,23 @@ class LeanFaithfulnessAuditor:
         formal_view = f"{stmt} {self._formal_context(lean_source)}"
         self.check_faithfulness(nl_claim, formal_view, report)
 
-        ok, output, axioms = self.run_lean(lean_source)
+        import hashlib
+
+        report.source_sha256 = hashlib.sha256(
+            lean_source.encode("utf-8")
+        ).hexdigest()[:16]
+        ok, output, axioms, lean_ran = self.run_lean(lean_source)
         report.axioms_used = axioms
-        if not ok and self.lean_available():
+        if lean_ran:
+            try:
+                ver = subprocess.run(
+                    [self.lean_binary, "--version"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                report.lean_version = (ver.stdout or ver.stderr).strip()[:120]
+            except Exception:  # noqa: BLE001
+                report.lean_version = "unknown"
+        if lean_ran and not ok:
             report.add(AuditFinding(
                 severity="error", code="lean_compile_failed",
                 message=output[-500:],
@@ -321,6 +353,18 @@ class LeanFaithfulnessAuditor:
                     message=f"axiom {ax!r} not in allowlist "
                             f"{sorted(self.allowed_axioms)}",
                 ))
+        # ---- final status (fail-closed) ----------------------------------
+        if report.status == "FAIL":
+            pass                                   # already FAIL
+        elif not lean_ran:
+            report.status = "UNVERIFIED"
+            report.add(AuditFinding(
+                severity="warning", code="lean_unavailable",
+                message=("Lean binary not found: static checks only — "
+                         "result is UNVERIFIED, NOT a proof pass"),
+            ))
+        else:
+            report.status = "PASS"
         return report
 
     @staticmethod
@@ -357,11 +401,22 @@ def audit_batch(
         auditor.audit(p["nl_claim"], p["lean"], p.get("statement"))
         for p in pairs
     ]
-    passed = sum(1 for r in reports if r.passed)
+    passed = sum(1 for r in reports if r.status == "PASS")
+    failed = sum(1 for r in reports if r.status == "FAIL")
+    unverified = sum(1 for r in reports if r.status == "UNVERIFIED")
+    if failed:
+        gate = "FAIL"
+    elif unverified:
+        # Lean unavailable → nothing was kernel-verified; never report PASS
+        gate = "UNVERIFIED"
+    else:
+        gate = "PASS"
     return {
         "total": len(reports),
         "passed": passed,
-        "failed": len(reports) - passed,
-        "gate": "PASS" if passed == len(reports) else "FAIL",
+        "failed": failed,
+        "unverified": unverified,
+        "gate": gate,
+        "lean_available": LeanFaithfulnessAuditor().lean_available(),
         "reports": [r.to_dict() for r in reports],
     }

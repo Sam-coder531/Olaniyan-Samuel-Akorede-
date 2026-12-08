@@ -125,11 +125,14 @@ class ModelConfig:
         diff_raw = dict(raw.pop("diffusion", {}) or {})
         ef_raw = dict(raw.pop("early_fusion", {}) or {})
         # Allow flat YAML (head fields at top level) to fill MLA.
-        for key in ("num_attention_heads", "hidden_size"):
+        for key in ("hidden_size",):
             if key in raw and key not in mla_raw:
                 mla_raw[key] = raw[key]
-        if "num_heads" not in mla_raw and "num_attention_heads" in mla_raw:
-            mla_raw["num_heads"] = mla_raw.pop("num_attention_heads")
+        if "num_attention_heads" in mla_raw:
+            n_heads = mla_raw.pop("num_attention_heads")
+            mla_raw.setdefault("num_heads", n_heads)
+        elif "num_heads" not in mla_raw and "num_attention_heads" in raw:
+            mla_raw["num_heads"] = raw["num_attention_heads"]
         if "max_seq_len" in raw:
             mla_raw.setdefault("max_seq_len", raw["max_seq_len"])
         if "modes" in diff_raw:

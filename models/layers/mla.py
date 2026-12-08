@@ -121,7 +121,10 @@ class MLA(nn.Module):
         v = v.view(bsz, total_len, self.num_heads, self.head_dim).transpose(1, 2)
         k = self.k_norm(k)
         k_rope_exp = k_rope.expand(-1, self.num_heads, -1, -1)
-        k = torch.cat([k, self.rope(k_rope_exp, positions)], dim=-1)
+        # Rope keys over the FULL (cached) sequence: cached raw rope keys are
+        # rotated at use time with absolute positions 0..total_len-1.
+        k_positions = torch.arange(total_len, device=x.device)
+        k = torch.cat([k, self.rope(k_rope_exp, k_positions)], dim=-1)
 
         q_full = torch.cat([q, q_rope], dim=-1)
 
