@@ -1,0 +1,46 @@
+# Training image: Megatron-Core / TorchTitan / TRL + GRPO stack.
+FROM nvidia/cuda:12.6.3-cudnn-devel-ubuntu22.04 AS base
+
+ENV PYTHONUNBUFFERED=1 DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 TORCH_CUDA_ARCH_LIST="8.0;9.0"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 python3.11-dev python3-pip git curl ca-certificates \
+    build-essential libopenmpi-dev openmpi-bin ibverbs-utils \
+    && ln -sf /usr/bin/python3.11 /usr/local/bin/python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m pip install --upgrade pip
+RUN python3 -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+
+WORKDIR /opt/frontier
+COPY pyproject.toml README.md ./
+COPY . .
+
+RUN python3 -m pip install --no-cache-dir -e ".[torch,data,rl,dev]"
+
+# Megatron-Core (Tier 2/3 large-scale MoE path)
+ARG INSTALL_MEGATRON=1
+RUN if [ "$INSTALL_MEGATRON" = "1" ]; then \
+      git clone --depth 1 https://github.com/NVIDIA/Megatron-LM /opt/megatron \
+      && pip install -e /opt/megatron; \
+    fi
+
+# TorchTitan (Tier-2 MXFP8 path)
+ARG INSTALL_TORCHTITAN=1
+RUN if [ "$INSTALL_TORCHTITAN" = "1" ]; then \
+      git clone --depth 1 https://github.com/pytorch/torchtitan /opt/torchtitan \
+      && pip install -e /opt/torchtitan; \
+    fi
+
+# gVisor runsc for sandboxed RL rollouts
+ARG INSTALL_GVISOR=1
+RUN if [ "$INSTALL_GVISOR" = "1" ]; then \
+      curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor.gpg \
+      && echo "deb [signed-by=/usr/share/keyrings/gvisor.gpg] https://storage.googleapis.com/gvisor/releases stable main" \
+         > /etc/apt/sources.list.d/gvisor.list \
+      && apt-get update && apt-get install -y runsc && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Verification entrypoint: parity gate runs before any launcher.
+CMD ["python3", "-m", "infra.verify_gradient_parity", "--config", "configs/tier_2_mid_cluster.yaml"]

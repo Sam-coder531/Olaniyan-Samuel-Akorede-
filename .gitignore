@@ -10,3 +10,16 @@ next-env.d.ts
 
 # CI deploy logs
 .ci
+
+# --- Frontier AI stack ---
+.venv/
+__pycache__/
+*.pyc
+.frontier_data/
+.frontier_evals/
+data/raw/
+data/sft/
+.pytest_cache/
+.ruff_cache/
+checkpoints/
+post_training/sft/data/

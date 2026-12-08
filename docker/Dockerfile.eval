@@ -1,0 +1,26 @@
+# Evaluation image: inspect_ai + lm-eval-harness + HELM + gatekeeper.
+FROM python:3.11-slim AS base
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential git curl ca-certificates && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/frontier
+COPY pyproject.toml README.md ./
+COPY evals ./evals
+COPY data_factory ./data_factory
+COPY configs ./configs
+COPY scripts ./scripts
+COPY tests ./tests
+
+RUN pip install --no-cache-dir -e ".[evals,dev]"
+
+# Optional: lm-eval-harness + HELM adapters
+ARG INSTALL_EXTRA_HARNESS=1
+RUN if [ "$INSTALL_EXTRA_HARNESS" = "1" ]; then \
+      pip install --no-cache-dir lm-eval-harness; \
+    fi
+
+ENTRYPOINT ["python3", "-m", "evals.gatekeeper"]
+CMD ["--help"]

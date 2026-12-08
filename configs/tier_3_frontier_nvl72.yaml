@@ -1,0 +1,164 @@
+# =============================================================================
+# TIER 3 — Frontier (GB200/GB300 NVL72 or TPU v7 Ironwood / 8tx / 8i Max)
+# Full trillion-parameter LatentMoE + MLA + Hybrid Mamba-Attention pretraining
+# and post-training.
+# =============================================================================
+tier: 3
+name: tier_3_frontier_nvl72
+hardware:
+  backend: nvl72              # nvl72 | tpu_v7_ironwood
+  racks: 8
+  gpus_per_rack: 72
+  total_gpus: 576
+  gpu_type: GB200             # or GB300
+  vram_gb_per_gpu: 192
+  interconnect: NVLink-5-1.8TBps
+  tpu:                        # used when backend == tpu_v7_ironwood
+    slice: 8tx
+    topology: 8i_max
+    chips_per_slice: 6144
+
+foundation:
+  path: B
+  architecture: frontier_latent_moe
+  dtype: bfloat16
+  max_context_len: 1048576    # 1M token window
+  model:
+    hidden_size: 12288
+    num_layers: 96
+    num_attention_heads: 96
+    num_kv_heads: 8
+    mla_head_dim: 128
+    mla_qk_rope_head_dim: 64
+    mla_kv_lora_rank: 512
+    mla_qk_lora_rank: 1536
+    ssm:
+      state_size: 128
+      conv_kernel: 4
+      hybrid_ratio: 7         # 7:1 linear-time Mamba-2 / Delta Attention : global Gated MLA
+    moe:
+      enabled: true
+      num_experts: 256
+      top_k: 16
+      latent_moe: true
+      latent_dim: 2048
+      shared_experts: 4
+      expert_parallel: 64
+    mtp:
+      enabled: true
+      num_heads: 4
+    diffusion:
+      enabled: true
+      modes: [autoregressive, discrete_diffusion, self_speculative]
+    early_fusion:
+      enabled: true
+      modalities: [text, image_patch, audio, action]
+      vocab_size: 524288      # Chameleon-style unified vocabulary
+    # Trillion-parameter operating point: ~1.05T total, ~55B active/token
+    total_params_target: 1.05e12
+    active_params_per_token: 5.5e10
+
+training:
+  backend: megatron_core      # Tensor + Pipeline + Expert + Context Parallelism
+  parallelism:
+    tensor_parallel: 8
+    pipeline_parallel: 8
+    expert_parallel: 16
+    context_parallel: 8       # required for 1M-token windows
+    sequence_parallel: true
+    virtual_pipeline: 4
+  precision: mxfp8
+  kernels:
+    flash_attention: true
+    liger_kernel: true
+    cudagraph: true
+  data:
+    blend_config: configs/data/pretraining_blend.yaml
+    anneal_config: configs/data/annealing_cooldown.yaml
+    tokens_per_step: 33554432 # 32M tokens / step
+    global_batch_size: 4096
+    shuffle_seed: 20261208
+    output_format: megatron_idx   # Megatron _idx.bin / _text.bin shards
+  optimizer:
+    name: adamw
+    lr: 1.0e-4
+    min_lr: 1.0e-5
+    beta1: 0.9
+    beta2: 0.95
+    weight_decay: 0.1
+    grad_clip: 1.0
+    warmup_tokens: 167772160
+  schedule: overtrained_serving_optimal   # serving-optimal over-training
+  compute_budget_flops: 5.0e26
+  gradient_parity_check: true
+
+post_training:
+  sft:
+    datasets: [nemotron_cascade_2_sft, openr1_math_46k_8192, mathx_20m,
+               nemotron_science_v1, nemotron_sft_competitive_programming_v2,
+               nemotron_sft_multilingual_v1, agent_trove]
+    seq_len: 32768
+    lr: 1.0e-5
+  rlvr:
+    enabled: true
+    backend: nemo_rl
+    rollout_engine: sglang
+    rollout_n: 32
+    kl_coeff: 0.0001
+    num_iterations: 20000
+    max_response_len: 65536
+    reward:
+      math: math_verify
+      code: sandboxed_unit_tests
+      agent: prime_verifiers_v1
+      gui: os_atlas_env_checker
+      embodied: agentsafe_state_checker
+    sandbox:
+      runtime: prime_sandbox   # microVM fleet, ~135k containers available
+      network_egress: deny
+      timeout_s: 120
+    reward_hacking:
+      enabled: true
+      flag_rate_threshold: 0.0016
+
+inference:
+  engine: sglang
+  quantization: fp8
+  speculative:
+    enabled: true
+    method: specscale
+    draft_tokens: 8
+  test_time:
+    strategy: budget_forcing
+    beam_width: 8
+    mcts: { simulations: 256, exploration_c: 1.414, pruner: prm }
+    prm: Qwen/Qwen2.5-Math-PRM-72B
+    genprm: true
+    max_think_tokens: 262144
+    budget_forcing: { enabled: true, min_think: 4096, max_think: 262144 }
+
+continual_learning:
+  seal: { enabled: true, edit_interval_tokens: 16384, lora_rank: 64 }
+  doc_to_lora: { enabled: true, adapter_rank: 64 }
+  titans: { enabled: true, memory_tokens: 262144 }
+  hippo_rag2: { enabled: true, index_path: /var/lib/frontier/memory/hipporag2_t3 }
+
+formal_verification:
+  lean4:
+    enabled: true
+    toolchain: leanprover/lean4:v4.12.0
+    prover: deepseek-ai/DeepSeek-Prover-V2-671B
+    auditor: { block_sorry: true, faithfulness_threshold: 0.98 }
+
+evolution:
+  openevolve: { enabled: true, population_size: 32, generations: 250, mutation_rate: 0.25 }
+
+world_model:
+  echo: { enabled: true, horizon: 8, loss_weight: 0.1 }
+
+evaluation:
+  harness: inspect_ai
+  suites: [hle, arc_agi_3, osworld_2_0, livecodebench, agentsafe, golden_regression]
+  contamination_max_score_delta: 0.01
+  safety_floor: { agentsafe_block_rate_max: 0.03 }
+  promotion: { require_all_gates: true }
