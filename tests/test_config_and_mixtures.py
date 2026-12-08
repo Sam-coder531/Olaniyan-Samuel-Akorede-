@@ -9,7 +9,6 @@ from data_factory.mixtures import (
     DCVLM_BASELINE,
     AnnealSchedule,
     audit_blend,
-    dcvlm_mixture,
     load_dcvlm,
     video_mixture,
     speech_audio_mixture,

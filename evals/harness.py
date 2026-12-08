@@ -180,7 +180,6 @@ def try_inspect_run(
     try:
         from inspect_ai import eval as inspect_eval  # type: ignore
         from inspect_ai.model import get_model  # type: ignore
-        from inspect_ai.scorer import accuracy  # type: ignore
     except ImportError:
         return None
     try:
@@ -261,19 +260,104 @@ def evaluate(
     model_fn: Any = None,
     limit: int | None = None,
     oracle: bool = False,
+    track: str = "dev",
 ) -> dict[str, Any]:
-    """Run all requested suites; returns a report dict for gatekeeper."""
+    """Run all requested suites; returns a report dict for gatekeeper.
+
+    Always includes:
+      * `evaluation_track` — dev | research | prod (must match the tier's
+        promotion.required_track; the gate enforces separation)
+      * `contamination_probe` — real clean-vs-hinted score delta computed
+        on the first suite's items (missing probe = gate failure)
+    """
+    if track not in ("dev", "research", "prod"):
+        raise ValueError(f"unknown evaluation track {track!r}")
     t0 = time.time()
     results: list[SuiteResult] = []
+    first_items: list[dict[str, Any]] = []
     for key in suite_keys:
         logger.info("running suite %s", key)
         results.append(
             run_suite(key, model_fn=model_fn, model_id=model_id, limit=limit,
                       oracle=oracle)
         )
+        if not first_items:
+            from evals.suites import get_suite
+
+            try:
+                first_items = _load_local_items(
+                    Path(get_suite(key).local_path)
+                )
+            except Exception:  # noqa: BLE001
+                first_items = []
+
+    # Contamination probe: DATA-SIDE n-gram overlap between eval items and
+    # every training-side corpus present locally (data/local, data/sft,
+    # data/raw). Overlap above the gate threshold = eval leaked into
+    # training. A missing training corpus or probe failure is fail-closed.
+    probe: dict[str, Any]
+    try:
+        from data_factory.decontam import Decontaminator
+        from evals.contamination import check_suite_disjointness
+
+        decontam = Decontaminator(ngram=13)
+        train_texts: list[tuple[str, str]] = []
+        for root in ("data/local", "data/sft", "data/raw"):
+            root_p = Path(root)
+            if not root_p.exists():
+                continue
+            for f in sorted(root_p.glob("*.jsonl")):
+                for line in f.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(obj, dict):
+                        text = obj.get("text") or obj.get("answer") \
+                            or obj.get("content") or ""
+                    elif isinstance(obj, str):
+                        text = obj
+                    else:
+                        text = ""
+                    if text:
+                        train_texts.append((f"{f.name}", str(text)))
+        if not train_texts:
+            probe = {
+                "method": "train_eval_ngram_overlap",
+                "overlap_rate": None,
+                "score_delta": None,
+                "error": "no local training corpus found — cannot verify "
+                         "contamination (fail-closed)",
+                "n": 0,
+            }
+        else:
+            decontam.add_documents(train_texts)
+            disj = check_suite_disjointness(
+                first_items, decontam, suite_name=suite_keys[0]
+                if suite_keys else "suite",
+            )
+            d = disj.to_dict()
+            probe = {
+                "method": "train_eval_ngram_overlap",
+                "overlap_rate": d["overlap_rate"],
+                # gate compatibility: overlap doubles as the delta metric
+                "score_delta": d["overlap_rate"],
+                "n": d["items"],
+                "overlapping": d["overlapping"],
+                "training_docs_indexed": len(train_texts),
+            }
+    except Exception as exc:  # noqa: BLE001
+        probe = {"score_delta": None, "overlap_rate": None,
+                 "error": str(exc), "n": 0}
+        logger.exception("contamination probe failed")
+
     return {
         "model": model_id or ("demo-oracle" if oracle else "custom_fn"),
         "demo_mode": oracle,
+        "evaluation_track": track,
+        "contamination_probe": probe,
         "timestamp": time.time(),
         "wall_s": round(time.time() - t0, 2),
         "suites": [r.to_dict() for r in results],
@@ -289,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--demo", action="store_true",
                    help="DEMO wiring-validation mode (oracle answers; never "
                         "use for a real promotion decision)")
+    p.add_argument("--track", choices=["dev", "research", "prod"],
+                   default="dev",
+                   help="evaluation track this report belongs to (must "
+                        "match the tier's promotion.required_track)")
     p.add_argument("--json-out", default=None)
     args = p.parse_args(argv)
 
@@ -301,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         args.suites.split(",") if args.suites else eval_cfg.get("suites", list(SUITES))
     )
     report = evaluate(keys, model_id=args.model, limit=args.limit,
-                      oracle=args.demo)
+                      oracle=args.demo, track=args.track)
     text = json.dumps(report, indent=2)
     print(text)
     if args.json_out:

@@ -2,7 +2,6 @@
 ECHO world model."""
 
 import numpy as np
-import pytest
 
 from beyond_frontier.continual.doc_to_lora import DocToLoRA, DocumentEncoder, Hypernetwork
 from beyond_frontier.continual.hippo_rag2 import HippoRAG2, extract_phrases
@@ -184,14 +183,24 @@ def test_hipporag_dynamic_weighting_prefers_recent():
 
 
 # -- Lean auditor -----------------------------------------------------------
-def test_auditor_accepts_faithful_proof():
+def test_auditor_faithful_proof_status_is_honest():
+    """With the Lean binary installed a faithful proof must PASS; without it
+    the status MUST be UNVERIFIED — static text checks alone are never a
+    proof pass (fail-closed contract)."""
     a = LeanFaithfulnessAuditor(faithfulness_threshold=0.5)
     r = a.audit(
         "Addition is commutative on natural numbers.",
         "theorem add_comm (a b : Nat) : a + b = b + a := by omega",
         statement="a + b = b + a",
     )
-    assert r.passed, r.to_dict()
+    if a.lean_available():
+        assert r.status == "PASS" and r.passed, r.to_dict()
+        assert r.lean_version, "PASS must record the Lean version"
+    else:
+        assert r.status == "UNVERIFIED"
+        assert not r.passed
+        assert any(f.code == "lean_unavailable" for f in r.findings)
+    assert r.source_sha256, "audit must record the source hash"
 
 
 def test_auditor_blocks_sorry():
@@ -236,7 +245,12 @@ def test_audit_batch_gate():
          "statement": "0 + a = a"},
     ]
     rep = audit_batch(pairs, threshold=0.5)
-    assert rep["gate"] == "PASS"
+    if rep["lean_available"]:
+        assert rep["gate"] == "PASS"
+    else:
+        # no Lean kernel → UNVERIFIED, never PASS (fail-closed)
+        assert rep["gate"] == "UNVERIFIED"
+        assert rep["unverified"] == 1
     bad = [{"nl_claim": "totally unrelated claim about cats",
             "lean": "theorem t (a : Nat) : a + 0 = a := by sorry",
             "statement": "a + 0 = a"}]
@@ -325,7 +339,6 @@ def test_state_encoder_deterministic():
 
 
 def test_world_model_fit_reduces_nll():
-    rng = np.random.default_rng(0)
     transitions = []
     for i in range(60):
         x = float(i % 10)

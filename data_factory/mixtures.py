@@ -15,7 +15,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from data_factory.config import BlendConfig, DatasetSpec, blend_from_yaml
 
@@ -93,7 +93,12 @@ LICENSE_ALLOWLIST = {
     "nvidia oml", "ai2 impact", "cc-by 4.0 (per-asset)",
     "cc by 4.0 (commercial-safe split)", "cc by 4.0 + paralinguistic tags",
 }
-LICENSE_BLOCKLIST_PREFIX = ("research-only", "non-commercial", "nc-")
+LICENSE_BLOCKLIST_PREFIX = (
+    "research-only", "non-commercial", "nc-",
+    # AI2 ImpACT / OLMo: research, non-commercial terms — blocked for
+    # commercial-safe mixtures (fail-closed, same as research-only).
+    "ai2 impact", "olmo 2.1",
+)
 
 
 @dataclass
@@ -110,18 +115,44 @@ class MixtureAudit:
             self.violations.append(msg)
 
 
-def audit_blend(blend: BlendConfig) -> MixtureAudit:
-    """Verify licenses are commercial-safe, caps respected, registry known."""
+def audit_blend(
+    blend: BlendConfig, strict_commercial: bool = True
+) -> MixtureAudit:
+    """Verify licenses are commercial-safe, caps respected, registry known.
+
+    FAIL-CLOSED by default (`strict_commercial=True`): an unknown or
+    unverified license is a VIOLATION, not a warning — a commercial-safe
+    mixture may only contain licenses on the allowlist. Pass
+    strict_commercial=False only for research-mode previews that never
+    claim commercial safety (and then `ok` still excludes those sources
+    from `commercial_safe_sources`).
+    """
     audit = MixtureAudit()
     norm = blend.normalized()
     for d in norm.datasets:
         lic = d.license.lower()
         if any(lic.startswith(p) for p in LICENSE_BLOCKLIST_PREFIX):
             audit.require(False, f"{d.name}: blocked license {d.license!r}")
-        if lic not in LICENSE_ALLOWLIST and lic != "unknown":
-            audit.warnings.append(f"{d.name}: unrecognized license {d.license!r}")
-        if lic == "unknown":
-            audit.warnings.append(f"{d.name}: license unknown — flag for review")
+        elif lic == "unknown":
+            audit.require(
+                not strict_commercial,
+                f"{d.name}: license unknown — cannot verify commercial safety "
+                "(fail-closed: register the license or remove the source)",
+            )
+            if not strict_commercial:
+                audit.warnings.append(
+                    f"{d.name}: license unknown — excluded from commercial use"
+                )
+        elif lic not in LICENSE_ALLOWLIST:
+            audit.require(
+                not strict_commercial,
+                f"{d.name}: unrecognized license {d.license!r} — not on the "
+                "commercial allowlist (fail-closed)",
+            )
+            if not strict_commercial:
+                audit.warnings.append(
+                    f"{d.name}: unrecognized license {d.license!r}"
+                )
         if d.max_fraction is not None:
             audit.require(
                 d.weight <= d.max_fraction + 1e-9,
@@ -132,6 +163,22 @@ def audit_blend(blend: BlendConfig) -> MixtureAudit:
     total_tokens = norm.token_budget()
     audit.require(total_tokens > 0, "blend has zero token budget")
     return audit
+
+
+def commercial_safe_sources(blend: BlendConfig) -> tuple[list[str], list[str]]:
+    """Split blend sources into (allowed, blocked) for commercial mixing."""
+    allowed: list[str] = []
+    blocked: list[str] = []
+    for d in blend.normalized().datasets:
+        lic = d.license.lower()
+        if (
+            lic in LICENSE_ALLOWLIST
+            and not any(lic.startswith(p) for p in LICENSE_BLOCKLIST_PREFIX)
+        ):
+            allowed.append(d.name)
+        else:
+            blocked.append(d.name)
+    return allowed, blocked
 
 
 def dcvlm_mixture(blend: BlendConfig | None = None) -> dict[str, float]:

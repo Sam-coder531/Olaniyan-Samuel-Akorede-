@@ -2,14 +2,12 @@
 and the end-to-end pipeline."""
 
 import json
-from pathlib import Path
 
 from data_factory.decontam import BENCHMARK_REGISTRY, Decontaminator
 from data_factory.dedup import Deduplicator, MinHasher
 from data_factory.ingest import CorpusRecord
 from data_factory.normalize import (
     QualityFilter,
-    content_hash,
     normalize_unicode,
     redact_pii,
 )

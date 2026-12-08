@@ -133,11 +133,9 @@ class Deduplicator:
         sig = self.minhash.signature(text)
         key = self.hash_fn(text)  # stable doc id for cluster bookkeeping
         key_bytes = key.encode("utf-8")
-        candidate = False
         for band_key in self._candidate_keys(sig):
             bucket = self._band_index.get(band_key)
             if bucket:
-                candidate = True
                 self.stats.band_hits[band_key] = self.stats.band_hits.get(band_key, 0) + 1
                 # Verify true similarity by re-hashing stored docs is not needed:
                 # bucket membership stores the doc id; exact verification requires

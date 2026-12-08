@@ -134,3 +134,4 @@ evaluation:
     agentsafe_block_rate_max: 0.05
   promotion:
     require_all_gates: true
+    required_track: dev        # local single-node evidence promotes dev only

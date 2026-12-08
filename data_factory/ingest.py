@@ -16,7 +16,7 @@ import os
 import urllib.request
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Sequence
+from typing import Any, Iterator, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +64,6 @@ def _read_wds_tar(path: Path) -> Iterator[CorpusRecord]:
 
     mode = "r:gz" if path.suffix == ".gz" or path.name.endswith(".tar.gz") else "r:"
     with tarfile.open(path, mode) as tf:
-        key: str | None = None
-        buf: dict[str, bytes] = {}
         for member in tf:
             if not member.isfile():
                 continue

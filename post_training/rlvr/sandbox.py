@@ -21,11 +21,11 @@ import resource
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -56,12 +56,28 @@ class SandboxPolicy:
     writable_paths: tuple[str, ...] = ("/tmp", "/workspace")
     read_only_paths: tuple[str, ...] = ("/models",)
     env_allowlist: tuple[str, ...] = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH")
+    # Security audit log: one JSON line per sandbox execution (argv,
+    # runtime, exit, duration). Fail-open to "off" is NOT allowed for
+    # production runtimes — gVisor/microVM always log.
+    audit_log_path: str = ".frontier_sandbox_audit.jsonl"
+    per_task_isolation: bool = True    # fresh workdir per run when cwd unset
 
 
 class BaseSandbox:
-    """Common validation + output truncation logic."""
+    """Common validation, output truncation, and AUDIT LOGGING.
+
+    SECURITY MODEL (be honest about it):
+      * Real network/resource/syscall isolation comes from the RUNTIME:
+        gVisor (kernel-level syscall filtering + netns) or microVM
+        (hardware virtualization). Those are the only production runtimes.
+      * Proxy env vars pointing at a black hole are a TRIPWIRE for
+        proxy-respecting clients ONLY — they are NOT a security boundary.
+        A runtime that cannot enforce egress (plain subprocess) is
+        explicitly marked `production_ready = False`.
+    """
 
     runtime = "base"
+    production_ready = False
 
     def __init__(self, policy: SandboxPolicy | None = None):
         self.policy = policy or SandboxPolicy()
@@ -71,14 +87,48 @@ class BaseSandbox:
         env["HOME"] = "/tmp"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         if self.policy.network_egress == "deny":
-            # Belt-and-suspenders: point HTTP proxies at a black hole so any
-            # code that respects proxy env vars fails fast.
+            # TRIPWIRE ONLY — not a security boundary. Code that respects
+            # proxy env vars fails fast; code that ignores proxies is
+            # stopped by the runtime's network namespace (gVisor/microVM).
             env["http_proxy"] = "http://127.0.0.1:9"
             env["https_proxy"] = "http://127.0.0.1:9"
             env["HTTP_PROXY"] = "http://127.0.0.1:9"
             env["HTTPS_PROXY"] = "http://127.0.0.1:9"
             env["NO_PROXY"] = ""
         return env
+
+    def _audit(self, argv: list[str], result: "SandboxResult",
+               task: str = "") -> None:
+        """Append one audit record. Never raises (audit failure is logged
+        to stderr but must not mask the sandbox result)."""
+        if not self.policy.audit_log_path:
+            return
+        try:
+            import hashlib
+            import json
+            import time
+
+            record = {
+                "unix": time.time(),
+                "runtime": self.runtime,
+                "production_ready": self.production_ready,
+                "task": task,
+                "argv0": argv[0] if argv else "",
+                "argv_sha256": hashlib.sha256(
+                    json.dumps(argv).encode()
+                ).hexdigest()[:16],
+                "exit_code": result.exit_code,
+                "timed_out": result.timed_out,
+                "duration_s": round(result.duration_s, 4),
+                "truncated": result.truncated,
+                "egress": self.policy.network_egress,
+            }
+            path = Path(self.policy.audit_log_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record) + "\n")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[sandbox-audit] write failed: {exc}", file=sys.stderr)
 
     def _truncate(self, text: str) -> tuple[str, bool]:
         raw = text.encode("utf-8", errors="replace")
@@ -91,10 +141,14 @@ class BaseSandbox:
 
 
 class SubprocessSandbox(BaseSandbox):
-    """Local sandbox with rlimits. NOT for untrusted cluster rollouts —
-    used by unit tests and explicitly-flagged debug runs."""
+    """Local sandbox with rlimits. **NON-PRODUCTION**: no kernel-level
+    syscall filtering or network namespace — untrusted code can reach the
+    host network if it ignores proxy vars. Used only for unit tests and
+    explicitly-flagged debug runs; production paths require gVisor or
+    microVM (`production_ready` gates this)."""
 
     runtime = "subprocess"
+    production_ready = False
 
     def run(self, argv: list[str], cwd: str | None = None, stdin: str | None = None) -> SandboxResult:
         def _limits() -> None:
@@ -105,6 +159,11 @@ class SubprocessSandbox(BaseSandbox):
             resource.setrlimit(resource.RLIMIT_NPROC, (self.policy.max_processes,) * 2)
             resource.setrlimit(resource.RLIMIT_FSIZE, (10_000_000,) * 2)
 
+        # per-task isolation: fresh working directory when none supplied
+        tmp_work: tempfile.TemporaryDirectory | None = None
+        if cwd is None and self.policy.per_task_isolation:
+            tmp_work = tempfile.TemporaryDirectory(prefix="frontier-task-")
+            cwd = tmp_work.name
         t0 = time.time()
         timed_out = False
         try:
@@ -112,6 +171,7 @@ class SubprocessSandbox(BaseSandbox):
                 argv,
                 cwd=cwd,
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                input=stdin,
                 capture_output=True,
                 text=True,
                 timeout=self.policy.timeout_s,
@@ -128,17 +188,22 @@ class SubprocessSandbox(BaseSandbox):
             code = -signal.SIGKILL
         out, t1 = self._truncate(out)
         err, t2 = self._truncate(err)
-        return SandboxResult(
+        result = SandboxResult(
             stdout=out, stderr=err, exit_code=code, timed_out=timed_out,
             duration_s=time.time() - t0, runtime=self.runtime,
             truncated=t1 or t2,
         )
+        self._audit(argv, result)
+        if tmp_work is not None:
+            tmp_work.cleanup()
+        return result
 
 
 class GVisorSandbox(BaseSandbox):
     """gVisor (runsc) sandbox — default for untrusted RL rollouts."""
 
     runtime = "gvisor"
+    production_ready = True
 
     def __init__(self, policy: SandboxPolicy | None = None, runsc_path: str = "runsc",
                  network: str = "none", image: str = "frontier-sandbox:latest"):
@@ -189,8 +254,10 @@ class GVisorSandbox(BaseSandbox):
             code = -signal.SIGKILL
         out, t1 = self._truncate(out)
         err, t2 = self._truncate(err)
-        return SandboxResult(out, err, code, timed_out, time.time() - t0,
-                             self.runtime, t1 or t2)
+        result = SandboxResult(out, err, code, timed_out, time.time() - t0,
+                               self.runtime, t1 or t2)
+        self._audit(cmd, result)
+        return result
 
 
 class MicroVMSandbox(BaseSandbox):
@@ -201,6 +268,7 @@ class MicroVMSandbox(BaseSandbox):
     """
 
     runtime = "microvm"
+    production_ready = True
 
     def __init__(self, policy: SandboxPolicy | None = None, cli: str = "prime-sandbox"):
         super().__init__(policy)
@@ -242,8 +310,10 @@ class MicroVMSandbox(BaseSandbox):
                 out, err, code = exc.stdout or "", exc.stderr or "", -9
             out, t1 = self._truncate(out)
             err, t2 = self._truncate(err)
-            return SandboxResult(out, err, code, timed_out, time.time() - t0,
-                                 self.runtime, t1 or t2)
+            result = SandboxResult(out, err, code, timed_out,
+                                   time.time() - t0, self.runtime, t1 or t2)
+            self._audit([self.cli, "exec"], result)
+            return result
 
 
 def make_sandbox(runtime: str | None = None, policy: SandboxPolicy | None = None) -> BaseSandbox:

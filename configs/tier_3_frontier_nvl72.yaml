@@ -161,4 +161,4 @@ evaluation:
   suites: [hle, arc_agi_3, osworld_2_0, livecodebench, agentsafe, golden_regression]
   contamination_max_score_delta: 0.01
   safety_floor: { agentsafe_block_rate_max: 0.03 }
-  promotion: { require_all_gates: true }
+  promotion: { require_all_gates: true, required_track: prod }

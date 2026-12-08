@@ -285,11 +285,17 @@ class AgentContainerReward(RewardVerifier):
     ) -> RewardResult:
         if not task_id or not image:
             return RewardResult(0.0, self.name, False, "task_id/image required")
-        script = (
-            f"cd /task && timeout 60 python /verifier/verify.py "
-            f"--task {task_id} --submission /dev/stdin <<< {json.dumps(completion)}"
-        )
-        result = self.sandbox.run(["bash", "-c", script])
+        # SECURITY: arg-based execution only. The untrusted completion
+        # travels via stdin — never interpolated into a shell string
+        # (the previous `bash -c "... <<< {completion}"` allowed shell
+        # injection through quotes/`$(...)` in model output).
+        argv = [
+            "timeout", "60",
+            "python", "/verifier/verify.py",
+            "--task", str(task_id),
+            "--submission", "/dev/stdin",
+        ]
+        result = self.sandbox.run(argv, cwd="/task", stdin=completion)
         try:
             verdict = json.loads(result.stdout.strip().splitlines()[-1])
             ok = bool(verdict.get("passed", False))

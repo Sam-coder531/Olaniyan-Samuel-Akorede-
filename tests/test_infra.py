@@ -1,6 +1,5 @@
 """Tests: gradient-parity gate, launchers, cluster helpers, DiLoCo/TOPLOC."""
 
-import json
 
 import pytest
 
@@ -64,7 +63,6 @@ def test_megatron_launcher_builds(monkeypatch, tmp_path):
     assert "--latent-moe" in joined
 
     # parity gate must be invoked; mock subprocess to avoid recursion cost
-    import infra.launchers.megatron_launcher as ml
 
     calls = {}
 

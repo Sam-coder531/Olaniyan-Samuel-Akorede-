@@ -10,7 +10,13 @@ WORKDIR /opt/frontier
 COPY pyproject.toml README.md ./
 COPY . .
 
-RUN pip install --no-cache-dir -e ".[dev]" || \
-    pip install --no-cache-dir numpy pyyaml pydantic requests tqdm psutil pytest
+# Fail-closed install: if extras fail the image build fails (no fallback).
+RUN pip install --no-cache-dir -e ".[dev]"
 
+
+# Non-root runtime user (supply-chain / container hardening).
+RUN useradd --create-home --shell /usr/sbin/nologin frontier \
+ && mkdir -p /opt/frontier /var/lib/frontier \
+ && chown -R frontier:frontier /opt/frontier /var/lib/frontier
+USER frontier
 CMD ["scripts/validate_env.sh"]

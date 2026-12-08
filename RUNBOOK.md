@@ -24,8 +24,9 @@ export PATH="$PWD/.venv/bin:$PATH"
 #     reward-hacking detector, gatekeeper, blend caps
 bash scripts/validate_env.sh                 # expect: ALL REQUIRED CHECKS PASSED
 
-# 0.3 Unit + integration test suite (135 tests)
-python3 -m pytest tests/ -q                  # expect: all passed
+# 0.3 Unit + integration test suite (282 tests — every test executes real code)
+FRONTIER_ALLOW_LOCAL_SANDBOX=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m pytest tests/ --tb=short   # expect: 282 passed
 ```
 
 ---
@@ -154,34 +155,44 @@ python3 beyond_frontier/evolution/openevolve.py  # OpenEvolve demo evolution
 
 ---
 
-## Phase 5 — `inspect_ai` evaluation + release gate
+## Phase 5 — Evaluation + FAIL-CLOSED release gate
 
 ```bash
-# 5.1 Run the configured benchmark suites:
-#     HLE, ARC-AGI-3, OSWorld 2.0, LiveCodeBench, AgentSafe, Golden Regression
+# 5.1 Run the configured benchmark suites with a track:
+#     HLE, ARC-AGI-3, LiveCodeBench, AgentSafe, Golden Regression, ...
 python3 -m evals.harness --config configs/tier_1_single_node.yaml \
-  --model Qwen/Qwen3.6-27B --json-out .frontier_evals/eval_report.json
+  --suites hle,livecodebench,agentsafe --track dev --limit 5 \
+  --json-out .frontier_evals/eval_report.json
+#   The report ALWAYS carries evaluation_track + a data-side
+#   contamination probe (train_eval_ngram_overlap) — a missing probe is
+#   rejected by the gate.
 
-#     (local, no model — DEMO wiring validation only; never for promotion)
+#     DEMO wiring validation only (expects BLOCK — demo evidence is
+#     rejected by design; never used for promotion):
 bash scripts/run_gate.sh --tier configs/tier_1_single_node.yaml --demo
+#   expect: decision BLOCK, failed gates include demo_evidence,
+#           exit 0 with "OK: demo/oracle evidence correctly REJECTED"
 
 # 5.2 Lean statement-faithfulness audit (bundled example pairs)
-#     — run_gate.sh does this automatically as step [2/3]
+#     — run_gate.sh does this automatically; UNVERIFIED (no Lean binary)
+#     is NOT a pass and blocks promotion.
 
-# 5.3 Full release gate: suite floors + contamination probe + reward-hacking
-#     rate + faithfulness + safety floor + golden regression -> PROMOTE/BLOCK
-bash scripts/run_gate.sh --tier configs/tier_1_single_node.yaml \
-  --model Qwen/Qwen3.6-27B
-#   explicit inputs:
+# 5.3 Full release gate: mandatory evidence + suite floors + contamination
+#     probe + reward-hacking + Lean + safety + golden + checkpoint hash
+#     + evaluation track -> PROMOTE (HMAC-signed) / BLOCK
+bash scripts/run_gate.sh --tier configs/tier_1_single_node.yaml
+#   explicit inputs (what run_gate.sh wires together):
 python3 -m evals.gatekeeper \
   --report .frontier_evals/eval_report.json \
   --tier configs/tier_1_single_node.yaml \
   --lean-audit .frontier_evals/lean_audit.json \
   --detector .frontier_evals/detector_report.json \
   --baseline baselines/golden_v1.json \
-  --checkpoint checkpoints/step-20000 \
-  --decision-out .frontier_evals/promotion_decision.json
-#   exit 0 => PROMOTE (checkpoint may ship); exit 1 => BLOCK (do not ship)
+  --manifest .frontier_ckpt/tiny_cpu/step_00000199/MANIFEST.json \
+  --checkpoint 85dd122de5594463... \
+  --decision-out .frontier_evals/decision.json
+#   PROMOTE requires EVERY mandatory gate + FRONTIER_GATE_HMAC_KEY;
+#   exit 0 => PROMOTE (signed), exit 1 => BLOCK (do not ship)
 ```
 
 ---
@@ -220,14 +231,101 @@ docker build -f docker/Dockerfile.dev    -t frontier-dev    .      # CI image (r
 
 ---
 
+## Phase 6 — Real distributed verification (local, ≥2 CPU processes)
+
+```bash
+# 6.1 True DDP: 2 OS processes, gloo backend, single-process reference
+#     parity gate (loss/grad/param deltas must be exactly 0.0)
+.venv/bin/python -m infra.train_distributed --procs 2 --steps 3 \
+  --seq-len 32 --hidden 32 --layers 1 --heads 2 --vocab 128 \
+  --report /tmp/ddp_report.json
+#   expect: exit 0, "ok": true, all deltas 0.0 (exit 7 on mismatch)
+#   --procs 1 is REFUSED without --allow-single (no silent fallback)
+
+# 6.2 Full lifecycle on one node: init → data → fwd → loss → bwd → update
+#     → ckpt → reload → inference (held-out seeds)
+.venv/bin/python -m infra.train_single --steps 200 --seq-len 64 \
+  --hidden 64 --layers 2 --heads 4 --vocab 512 --data-pool data/local \
+  --out .frontier_ckpt/tiny_cpu --report .frontier_ckpt/tiny_cpu/report.json
+```
+
+---
+
+## Phase 7 — Supply chain (secrets, SBOM, vulnerabilities, non-root images)
+
+```bash
+# 7.1 Secret scan + SBOM + pip-audit (fail-closed; explicit opt-out only)
+bash scripts/supply_chain.sh
+#   offline: FRONTIER_SKIP_VULN_AUDIT=1 bash scripts/supply_chain.sh
+#   expect: secret-scan PASS, sbom PASS, vuln-audit PASS|SKIPPED(explicit)
+
+# 7.2 SBOM alone (CycloneDX JSON, self-contained)
+.venv/bin/python scripts/gen_sbom.py --out sbom.cdx.json
+
+# 7.3 Docker images are non-root (`USER frontier` in all 5 files);
+#     CI asserts `docker run --rm --entrypoint id frontier-dev:ci -u` != 0
+```
+
+---
+
+## Phase 8 — Fail-closed gate tests (every rejection path)
+
+```bash
+# 8.1 Rejection battery: demo/oracle/gold markers, each missing-evidence
+#     kind, UNVERIFIED Lean, hash mismatch, tampered signature, unsigned
+#     PROMOTE, track mismatch, floor failures
+.venv/bin/python -m pytest tests/test_gate_failclosed.py tests/test_evals.py \
+  --tb=short
+#   expect: all passed
+
+# 8.2 Demo gate end-to-end (must BLOCK, script exits 0)
+bash scripts/run_gate.sh --tier configs/tier_1_single_node.yaml --demo
+```
+
+---
+
+## Phase 9 — Versioning & rollback (evolution + continual weights)
+
+```bash
+# 9.1 Evolution: per-generation immutable snapshots, RNG-state restore,
+#     rollback — and NEVER auto-deploys (report field "auto_deploy": false)
+.venv/bin/python -m pytest tests/test_versioning.py --tb=short
+
+# 9.2 Continual weights: eval gate BEFORE apply, provenance chain,
+#     exact rollback (WeightVersionStore)
+.venv/bin/python -m pytest tests/test_versioning.py -k WeightVersion \
+  --tb=short
+```
+
+---
+
+## Phase 10 — Docs + final verification
+
+```bash
+# 10.1 Documentation set (honest scope, no trained-model claims)
+#      docs/{architecture,training,data-licensing,hardware,security,
+#      evaluation,model-card,reproducibility}.md + this runbook
+
+# 10.2 Final full-suite run before any release decision
+FRONTIER_ALLOW_LOCAL_SANDBOX=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m pytest tests/ --tb=short   # expect: 282 passed
+
+# 10.3 Release decision (signed only when everything above is green)
+bash scripts/run_gate.sh --tier configs/tier_1_single_node.yaml
+```
+
+---
+
 ## Success criteria (all must hold before a checkpoint ships)
 
 | # | Gate | Command | Pass condition |
 |---|------|---------|----------------|
 | 1 | Environment | `scripts/validate_env.sh` | `ALL REQUIRED CHECKS PASSED` |
-| 2 | Tests | `python3 -m pytest tests/ -q` | exit 0 |
-| 3 | Blend audit | `frontier-data validate-blend` | `ok: true`, FinePDFs ≤ 25% |
-| 4 | Gradient parity | `scripts/run_parity.sh` | exit 0 (blocks all launchers) |
+| 2 | Tests | `FRONTIER_ALLOW_LOCAL_SANDBOX=1 .venv/bin/python -m pytest tests/` | `282 passed` |
+| 3 | Blend audit | `frontier-data validate-blend` | `ok: true`, FinePDFs < 25%, no blocked licenses |
+| 4 | DDP parity | `python -m infra.train_distributed --procs 2 ...` | exit 0, all deltas 0.0 |
 | 5 | GRPO RLVR | `scripts/run_sft_rlver.sh --stage rlvr` | `gate: PASS`, flag_rate < 0.16% |
-| 6 | Serving TTS | `scripts/run_serving.sh --mock` | best-of-N/MCTS returns scored candidate |
-| 7 | Release gate | `scripts/run_gate.sh` | `decision: PROMOTE`, exit 0 |
+| 6 | Serving | `scripts/run_serving.sh --mock` + `/v1/generate` | hash-verified load, streaming works |
+| 7 | Supply chain | `scripts/supply_chain.sh` | RESULT: PASS |
+| 8 | Demo gate | `scripts/run_gate.sh --demo` | decision **BLOCK** (demo evidence rejected) |
+| 9 | Release gate | `scripts/run_gate.sh` | `decision: PROMOTE` **with signature** + `verify_decision` true; exit 0 |

@@ -36,8 +36,10 @@ class LatentExpert(nn.Module):
 
     def __init__(self, hidden_size: int, ffn_hidden: int, latent_dim: int):
         super().__init__()
+        latent_dim = min(latent_dim, hidden_size)
         self.pre = nn.Linear(hidden_size, latent_dim, bias=False)
-        inner = max(latent_dim * (ffn_hidden // hidden_size), latent_dim * 4)
+        ratio = max(ffn_hidden // max(hidden_size, 1), 1)
+        inner = max(latent_dim * ratio, latent_dim * 4)
         self.gate = nn.Linear(latent_dim, inner, bias=False)
         self.up = nn.Linear(latent_dim, inner, bias=False)
         self.down = nn.Linear(inner, latent_dim, bias=False)
@@ -90,8 +92,12 @@ class MoELayer(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.router = TopKRouter(cfg, hidden_size)
+        # Latent space must never exceed the hidden size — frontier defaults
+        # (latent 1024 vs hidden 64 in tiny test models) would otherwise
+        # allocate gigabytes of pointless parameters.
+        self.latent_dim = min(cfg.latent_dim, hidden_size) if cfg.latent_moe else 0
         expert_cls = (
-            (lambda h, f: LatentExpert(h, f, cfg.latent_dim))
+            (lambda h, f: LatentExpert(h, f, self.latent_dim))
             if cfg.latent_moe
             else Expert
         )

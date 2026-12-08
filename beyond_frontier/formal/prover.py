@@ -9,11 +9,9 @@ split the goal into subgoals, prove each, assemble.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from beyond_frontier.formal.lean_auditor import (
@@ -121,7 +119,7 @@ class LeanProver:
         ]
         for script in tactic_scripts:
             src = self._wrap(statement, "  " + script.replace("\n", "\n  "))
-            ok, out, _ = self.auditor.run_lean(src)
+            ok, out, _axioms, _lean_ran = self.auditor.run_lean(src)
             if ok:
                 report = self.auditor.audit(nl_claim, src, statement)
                 return ProofAttempt(
@@ -134,7 +132,7 @@ class LeanProver:
             prompt = self._prover_prompt(nl_claim, statement)
             draft = self.llm(prompt)
             src = self._wrap(statement, self._extract_body(draft))
-            ok, _, _ = self.auditor.run_lean(src)
+            ok, _, _ax, _ran = self.auditor.run_lean(src)
             if ok:
                 report = self.auditor.audit(nl_claim, src, statement)
                 return ProofAttempt(
@@ -167,7 +165,7 @@ class LeanProver:
         # Assemble: `intro h` proves A, then use the proven B tactic.
         body = "  intro h\n  " + sub_attempts[1].proof_src.split(":=", 1)[-1].strip()
         src = self._wrap(statement, body)
-        ok, _, _ = self.auditor.run_lean(src)
+        ok, _, _ax, _ran = self.auditor.run_lean(src)
         report = self.auditor.audit(nl_claim, src, statement)
         return ProofAttempt(
             statement=statement, proof_src=src if ok else "",
@@ -183,7 +181,7 @@ class LeanProver:
             prompt = self._prover_prompt(nl_claim, statement, hints=hints)
             draft = self.llm(prompt)
             src = self._wrap(statement, self._extract_body(draft))
-            ok, _, _ = self.auditor.run_lean(src)
+            ok, _, _ax, _ran = self.auditor.run_lean(src)
             if ok:
                 report = self.auditor.audit(nl_claim, src, statement)
                 return ProofAttempt(
@@ -204,7 +202,7 @@ class LeanProver:
         ]
         for tac in proposals:
             src = self._wrap(statement, "  " + tac)
-            ok, _, _ = self.auditor.run_lean(src)
+            ok, _, _ax, _ran = self.auditor.run_lean(src)
             if ok:
                 report = self.auditor.audit(nl_claim, src, statement)
                 return ProofAttempt(statement, src, True, report.passed,

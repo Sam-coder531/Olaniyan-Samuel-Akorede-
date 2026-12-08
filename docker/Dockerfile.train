@@ -43,4 +43,10 @@ RUN if [ "$INSTALL_GVISOR" = "1" ]; then \
     fi
 
 # Verification entrypoint: parity gate runs before any launcher.
+
+# Non-root runtime user (supply-chain / container hardening).
+RUN useradd --create-home --shell /usr/sbin/nologin frontier \
+ && mkdir -p /opt/frontier /var/lib/frontier \
+ && chown -R frontier:frontier /opt/frontier /var/lib/frontier
+USER frontier
 CMD ["python3", "-m", "infra.verify_gradient_parity", "--config", "configs/tier_2_mid_cluster.yaml"]

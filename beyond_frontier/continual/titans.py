@@ -15,7 +15,7 @@ at inference. δ-mem variant adds an exponential decay toward a task anchor.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -66,7 +66,6 @@ class FastWeightMemory:
         self.inner_lr = inner_lr
         self.inner_steps = inner_steps
         self.delta = delta
-        rng = np.random.default_rng(seed)
         self.M = np.zeros((key_dim, value_dim))
         self.anchor = np.zeros((key_dim, value_dim))
         self.gate_w = np.zeros(key_dim)
