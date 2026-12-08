@@ -1,3 +1,44 @@
+# Olaniyan-Samuel-Akorede-
+
+## Frontier Multimodal & Beyond-Frontier AI Stack
+
+This repository also hosts a complete, production-ready **7-layer training,
+post-training, agentic execution, continual-learning, and evaluation stack**
+for a frontier multimodal system:
+
+| Layer | Package | Contents |
+| --- | --- | --- |
+| 1. Foundation & hybrid backbone | `models/` | Path A permissive open-weight adapters (DeepSeek-V4 / Qwen-3.6 / Gemma-4 / OLMo-3 …), Path B LatentMoE + MLA + 7:1 hybrid Mamba-2/Gated-MLA + MTP + tri-mode diffusion + Chameleon-style early fusion, Chinchilla & serving-optimal calculators |
+| 2. Data factory | `data_factory/` | NeMo Curator / DataTrove ingestion, ftfy + classifier quality + PII, CUDA MinHash dedup, 66+ benchmark decontamination, pretrain/anneal/DCVLM 70-15-10-5 mixtures, Distilabel-style synthetic curriculum, WebDataset + Megatron `_idx.bin` shards |
+| 3. Distributed training | `infra/` | Megatron-Core / TorchTitan / Axolotl-TRL / MaxText-TPU v7 / Prime Intellect DiLoCo+TOPLOC+SHARDCAST launchers and the **mandatory `verify_gradient_parity.py` gate** |
+| 4. Post-training | `post_training/` | SFT loaders for Nemotron-Cascade-2 / OpenR1 / MathX / AgentTrove, critic-free **GRPO**, Math-Verify + sandboxed unit-test + environment verifiers, gVisor/microVM sandboxes with egress lockdown, reward-hacking detectors (0.16% baseline), agentic env registry (OSWorld-Verified excluded) |
+| 5. Serving & test-time compute | `serving/` | SGLang/vLLM FP8/MXFP8 + SpecScale speculative decoding, best-of-N / beam / **MCTS** / **budget-forcing** controllers with PRM (Qwen2.5-Math-PRM, OmegaPRM, GenPRM) step verification |
+| 6. Beyond-frontier | `beyond_frontier/` | **SEAL**, **Doc-to-LoRA**, Titans/δ-mem fast weights, **HippoRAG 2** (PPR memory), **Lean 4 statement-faithfulness auditor** (blocks `sorry`/unapproved axioms), DeepSeek-Prover-V2-style proving, **OpenEvolve**, **ECHO** world-model objective |
+| 7. Evaluation & release gate | `evals/` | `inspect_ai` harness over HLE / ARC-AGI-3 / OSWorld 2.0 / LiveCodeBench / AgentSafe / private golden suite; gatekeeper blocks promotion on contamination, reward-hacking, faithfulness, or safety-floor failures |
+
+**Start here → [RUNBOOK.md](RUNBOOK.md)** for the exact sequential CLI
+commands (validate → data → parity → SFT → RLVR → serving → release gate).
+
+Quick start:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+export PATH="$PWD/.venv/bin:$PATH"
+make validate   # full environment + component gate
+make test       # 135-test verification suite
+make data       # build curation pipeline -> shards
+make parity     # mandatory pre-scale gradient-parity gate
+make posttrain  # SFT -> GRPO RLVR (local sandbox)
+make serve      # test-time search + continual memory smoke
+make gate       # inspect_ai eval + release decision (demo mode)
+```
+
+Hardware-tier configs: `configs/tier_1_single_node.yaml`,
+`configs/tier_2_mid_cluster.yaml`, `configs/tier_3_frontier_nvl72.yaml`.
+Container images: `docker/`.
+
+---
+
 # TRACE
 
 > **Understand what you're seeing. Follow the evidence.**

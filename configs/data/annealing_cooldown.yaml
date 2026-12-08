@@ -1,0 +1,61 @@
+# Late-stage annealing cooldown: math + code emphasis ramp for the final
+# 10% of training tokens (used by AnnealSchedule in data_factory.mixtures).
+name: anneal_math_code_v1
+stage: anneal
+datasets:
+  - name: nemotron_cc_math_4
+    weight: 0.18
+    tokens: 120000000000
+    path: data/math/nemotron_cc_math_4
+    license: NVIDIA Open Model License
+    modality: text
+    requires_decontamination: true
+  - name: finemath_4_plus
+    weight: 0.14
+    tokens: 70000000000
+    path: data/math/finemath_4_plus
+    license: ODC-BY
+    modality: text
+    requires_decontamination: true
+  - name: megamath
+    weight: 0.10
+    tokens: 370000000000
+    path: data/math/megamath
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: swallowmath
+    weight: 0.06
+    tokens: 60000000000
+    path: data/math/swallowmath
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: the_stack_v2
+    weight: 0.24
+    tokens: 6400000000000
+    path: data/code/the_stack_v2
+    license: ODC-By (v2.2.0 opt-out compliant)
+    modality: text
+    requires_decontamination: true
+  - name: swallowcode
+    weight: 0.16
+    tokens: 500000000000
+    path: data/code/swallowcode
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: smollm_python_edu
+    weight: 0.04
+    tokens: 12000000000
+    path: data/code/smollm_python_edu
+    license: Apache-2.0
+    modality: text
+    requires_decontamination: true
+  - name: fineweb_edu
+    weight: 0.08
+    tokens: 1300000000000
+    path: data/web/fineweb_edu
+    license: ODC-BY
+    modality: text
+    requires_decontamination: true

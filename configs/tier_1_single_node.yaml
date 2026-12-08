@@ -1,0 +1,136 @@
+# =============================================================================
+# TIER 1 — Single node (1x–8x H100/H200)
+# QLoRA/LoRA SFT -> GRPO -> Test-Time PRM search + HippoRAG 2 + Lean 4 +
+# OpenEvolve on a 27B–32B permissive open-weight checkpoint.
+# =============================================================================
+tier: 1
+name: tier_1_single_node
+hardware:
+  gpus: 8
+  gpu_type: H100-80GB        # or H200-141GB
+  vram_gb_per_gpu: 80
+  interconnect: NVLink       # no multi-node fabric required
+  nodes: 1
+
+foundation:
+  path: A                    # permissive open-weight initialization
+  checkpoint: Qwen/Qwen3.6-27B   # Apache-2.0; alternatives below
+  checkpoint_alternatives:
+    - deepseek-ai/DeepSeek-V4.1-Flash      # MIT
+    - google/gemma-4-26b-a3.8b             # Apache-2.0, native multimodal
+    - allenai/OLMo-3-27B                   # Apache-2.0 full recipe
+    - zai/glm-5.3                          # Apache-2.0
+  dtype: bfloat16
+  trust_remote_code: false
+  max_context_len: 32768
+
+training:
+  mode: lora                  # qlora | lora | full
+  lora:
+    r: 32
+    alpha: 64
+    dropout: 0.05
+    target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+  quantization:
+    load_in_4bit: false       # set true for QLoRA on <=24GB cards
+    quant_type: nf4
+  sft:
+    dataset: post_training/sft/data/tier1_sft_mixture.jsonl
+    micro_batch_size: 1
+    grad_accum_steps: 16
+    learning_rate: 2.0e-5
+    warmup_ratio: 0.03
+    epochs: 2
+    max_seq_len: 8192
+    packing: true
+  grpo:
+    enabled: true
+    backend: verl             # verl | nemo-rl | openrlhf | prime-rl
+    rollout_engine: vllm
+    rollout_n: 8
+    kl_coeff: 0.001
+    clip_eps: 0.2
+    learning_rate: 1.0e-6
+    max_prompt_len: 4096
+    max_response_len: 8192
+    temperature: 1.0
+    num_iterations: 2000
+    reward:
+      math: math_verify
+      code: sandboxed_unit_tests
+      tool: environment_state_checker
+    sandbox:
+      runtime: gvisor         # gvisor | modal | prime_sandbox
+      network_egress: deny    # block URL-fetching reward leaks
+      timeout_s: 30
+    reward_hacking:
+      enabled: true
+      flag_rate_threshold: 0.0016   # alert if exploit rate >= 0.16%
+  gradient_parity_check: true     # mandatory pre-scale gate
+
+inference:
+  engine: sglang
+  quantization: fp8
+  speculative:
+    enabled: true
+    method: specscale         # self-speculative / SpecScale drafting
+    draft_tokens: 5
+  test_time:
+    strategy: best_of_n       # best_of_n | beam | mcts | budget_forcing
+    best_of_n: 8
+    prm: Qwen/Qwen2.5-Math-PRM-7B
+    max_think_tokens: 8192
+    budget_forcing:
+      enabled: true
+      min_think: 512
+      max_think: 16384
+
+continual_learning:
+  seal:
+    enabled: true
+    edit_interval_tokens: 4096
+    lora_rank: 16
+  doc_to_lora:
+    enabled: true
+    hypernetwork: models/checkpoints/doc2lora-27b
+    adapter_rank: 16
+  titans:
+    enabled: true
+    memory_tokens: 32768
+  hippo_rag2:
+    enabled: true
+    index_path: /var/lib/frontier/memory/hipporag2
+    ppr_damping: 0.15
+
+formal_verification:
+  lean4:
+    enabled: true
+    toolchain: leanprover/lean4:v4.12.0
+    prover: deepseek-ai/DeepSeek-Prover-V2-671B
+    copilot: lean-copilot
+    auditor:
+      block_sorry: true
+      allowed_axioms: [propext, Classical.choice, Quot.sound]
+      faithfulness_threshold: 0.95
+
+evolution:
+  openevolve:
+    enabled: true
+    population_size: 8
+    generations: 50
+    mutation_rate: 0.3
+    evaluator_timeout_s: 60
+
+evaluation:
+  harness: inspect_ai
+  suites:
+    - hle
+    - arc_agi_3
+    - livecodebench
+    - agentsafe
+    - golden_regression
+  contamination_max_score_delta: 0.02
+  safety_floor:
+    agentsafe_block_rate_max: 0.05
+  promotion:
+    require_all_gates: true

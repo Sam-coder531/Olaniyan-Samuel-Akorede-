@@ -1,0 +1,16 @@
+# Dev/CI image: full Python stack minus GPUs — runs the entire test suite
+# and the validate_env.sh gate in seconds.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential git && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/frontier
+COPY pyproject.toml README.md ./
+COPY . .
+
+RUN pip install --no-cache-dir -e ".[dev]" || \
+    pip install --no-cache-dir numpy pyyaml pydantic requests tqdm psutil pytest
+
+CMD ["scripts/validate_env.sh"]

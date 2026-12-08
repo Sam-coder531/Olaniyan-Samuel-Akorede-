@@ -1,0 +1,3 @@
+{"prompt": "Write solve(inp) that reads two space-separated ints and prints their sum.", "answer": "def solve(inp):\n    a, b = map(int, inp.split())\n    return a + b", "tests": "assert solve('2 3') == 5\nassert solve('-1 1') == 0"}
+{"prompt": "Write solve(inp) that returns the maximum of the given list of ints.", "answer": "def solve(inp):\n    return max(map(int, inp.split()))", "tests": "assert solve('3 1 4 1 5') == 5"}
+{"prompt": "Write solve(inp) that returns the count of even numbers.", "answer": "def solve(inp):\n    return sum(1 for x in map(int, inp.split()) if x % 2 == 0)", "tests": "assert solve('1 2 3 4') == 2"}
